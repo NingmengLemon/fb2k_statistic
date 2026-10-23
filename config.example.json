@@ -7,6 +7,8 @@
   "preserved_artists": ["Leo/need"],
   "artist_join": "|",
   "record_threshold": 0.0,
+  "library_roots": [],
+  "library_timeout": 2.0,
   "checkpoint_interval": 30.0,
   "heartbeat_interval": 30.0,
   "retry_interval": 2.0,

@@ -68,6 +68,8 @@ def recover_open_sessions(
                 track,
                 metadata=metadata,
                 seeked=row.seeked,
+                metadata_source=row.metadata_source or "fb2k",
+                metadata_mismatch=tuple(row.metadata_mismatch or ()),
                 session_id=row.id,
                 started_at=row.started_at,
                 listened_seconds=listened,

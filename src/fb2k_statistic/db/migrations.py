@@ -55,10 +55,20 @@ def _add_missing_columns(
             connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
 
 
+def _apply_v4(connection: Connection) -> None:
+    columns = (
+        ("metadata_source", "VARCHAR(16)"),
+        ("metadata_mismatch", "JSON"),
+    )
+    _add_missing_columns(connection, "play_segments", columns)
+    _add_missing_columns(connection, "play_sessions", columns)
+
+
 MIGRATIONS: tuple[tuple[int, Callable[[Connection], None]], ...] = (
     (1, _apply_v1),
     (2, _apply_v2),
     (3, _apply_v3),
+    (4, _apply_v4),
 )
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 

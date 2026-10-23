@@ -68,7 +68,7 @@ def test_db_upgrade_creates_schema(tmp_path: Path, capsys) -> None:
     assert (tmp_path / "fresh.db").exists()
 
     assert main(["db", "version", "--config", str(config), "--log-level", "ERROR"]) == 0
-    assert "schema version: 3" in capsys.readouterr().out
+    assert "schema version: 4" in capsys.readouterr().out
 
 
 def test_stop_command_writes_stop_file(tmp_path: Path) -> None:
@@ -183,3 +183,17 @@ def test_identity_relocate_dry_run_does_not_change_the_database(tmp_path: Path, 
         values = {identity.value for identity in session.scalars(select(TrackIdentity))}
     engine.dispose()
     assert values == {"d:/music/a.flac"}
+
+
+def test_library_check_json_on_an_empty_database(tmp_path: Path, capsys) -> None:
+    pytest.importorskip("tinytag")
+    config = write_config(tmp_path, {"database_url": "sqlite:///library.db"})
+    assert main(["db", "upgrade", "--config", str(config), "--log-level", "ERROR"]) == 0
+    capsys.readouterr()
+
+    code = main(["library", "check", "--json", "--config", str(config), "--log-level", "ERROR"])
+
+    payload = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert payload["checked"] == 0
+    assert payload["problems"] == 0

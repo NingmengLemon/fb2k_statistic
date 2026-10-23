@@ -72,6 +72,8 @@ class PlaybackSnapshot:
     duration: float
     monotonic: float
     wall_time: datetime
+    metadata_source: str = "fb2k"
+    metadata_mismatch: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +93,8 @@ class OpenPlaySession:
     last_position: float | None
     last_seen: datetime
     seeked: bool = False
+    metadata_source: str = "fb2k"
+    metadata_mismatch: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,3 +109,5 @@ class CompletedSegment:
     end_reason: SegmentEndReason
     session_id: str | None = None
     seeked: bool = False
+    metadata_source: str = "fb2k"
+    metadata_mismatch: tuple[str, ...] = ()

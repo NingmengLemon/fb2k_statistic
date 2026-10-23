@@ -8,6 +8,7 @@
 - 每段记录开始时间、收听秒数、起止位置与结束原因
 - 片段保存播放当时的元数据快照，重打标签不会改写历史；快照带完成度与 seek 标记
 - `identity` 命令可以查重复曲目、批量改路径前缀、合并曲目并重挂片段
+- 可选直读曲库标签，补齐缺字段并校准播放元数据；`library check` 对比记录与文件
 - 正在播放的片段每 30 秒写入会话日志，硬杀或断电后重启会恢复为 `recovered` 片段
 - 断线自动重连，指数退避；控制台 Ctrl+C 或 `stop` 命令会先落盘再退出
 - `status` 查看运行状态与今日播放量，`doctor` 依次检查配置、日志、数据库与 beefweb
@@ -45,6 +46,8 @@ Copy-Item config.example.json config.json
 | `preserved_artists` | `["Leo/need"]` | 名字里含分隔符、不应被拆开的艺人 |
 | `artist_join` | `"|"` | 数据库中多艺人的连接符 |
 | `record_threshold` | `0.0` | 小于该秒数的片段不写库 |
+| `library_roots` | `[]` | 允许直读的目录白名单，空表示不限制 |
+| `library_timeout` | `2.0` | 单次读标签的超时秒数 |
 | `checkpoint_interval` | `30.0` | 会话日志的刷新间隔，决定进程被杀或断电时最多丢多少秒 |
 | `heartbeat_interval` | `30.0` | 心跳文件刷新间隔，`status` 据此判断进程是否在跑 |
 | `retry_interval` / `max_retry_interval` | `2.0` / `60.0` | 重连退避 |
@@ -73,6 +76,7 @@ uv run fb2k-statistic doctor --json
 uv run fb2k-statistic identity conflicts         # 重复曲目、非规范路径、路径碰撞
 uv run fb2k-statistic identity relocate --old D:/Music --new E:/Music --dry-run
 uv run fb2k-statistic identity merge <source> <target> --dry-run
+uv run fb2k-statistic library check              # 对比记录与文件标签，默认抽查 200 条
 uv run fb2k-statistic config show                # 打印生效配置，凭据打码
 uv run fb2k-statistic stop                       # 通知正在运行的采集器落盘退出
 uv run fb2k-statistic db upgrade                 # 应用结构迁移
@@ -96,6 +100,30 @@ uv run fb2k-statistic identity merge <source> <target> --dry-run
 - `relocate` 与 `merge` 会先拿数据库锁，采集器在跑时会直接报错；两者都在一个事务里完成，提交前核对曲目、身份、片段与会话的行数，任何一项对不上都会回滚。
 - 三个命令都支持 `--json`，`relocate` 与 `merge` 另外支持 `--dry-run`。
 
+## 曲库直读
+
+直读是可选功能，默认不装 tinytag 也能正常采集：
+
+```powershell
+uv sync --extra library
+```
+
+安装后，采集器在新曲目开始播放时读一次本地文件标签：
+
+- 文件里有值的字段优先，文件里为空的保留 beefweb 的值；标题两边都为空时用文件名 stem 兜底
+- 读取失败、超时、不是本地路径或不在 `library_roots` 内时，整段播放都沿用 beefweb 的元数据，不会重试拖慢状态流
+- 读取在后台线程执行，默认 2 秒超时；结果按 `(路径, mtime, 大小)` 缓存，同一段播放只读一次
+- 片段记录 `metadata_source`（`fb2k` 或 `file`）与 `metadata_mismatch`（两边都有值但不同的字段名）
+
+`library check` 只读已知路径，对比 `tracks` 里的当前元数据与文件标签：
+
+```powershell
+uv run fb2k-statistic library check --limit 50
+uv run fb2k-statistic library check --all --json
+```
+
+它会分别列出文件不存在、文件不可读、文件没有可用标签、以及字段不一致的条目，有任一问题时退出码为 1。
+
 ## 开机自启
 
 [`start.cmd`](start.cmd) 是自启入口。把它的快捷方式放进启动文件夹（`shell:startup`）即可。
@@ -116,16 +144,18 @@ track_identities(track_id, kind, value)   # kind: path / metadata / legacy
 play_segments(track_id, started_at, listened_seconds, start_position,
               end_position, end_reason, source, title_at_play,
               artists_at_play, album_at_play, length_at_play, path_at_play,
-              completion, seeked, created_at)
+              completion, seeked, metadata_source, metadata_mismatch, created_at)
 play_sessions(id, track_id, started_at, start_position, listened_seconds,
               last_position, last_seen, title_at_play, artists_at_play,
-              album_at_play, length_at_play, path_at_play, seeked, created_at)
+              album_at_play, length_at_play, path_at_play, seeked,
+              metadata_source, metadata_mismatch, created_at)
 ```
 
 - `kind=path` 是首选标识，值经过反斜杠折叠、大小写归一；已知路径永远不会被冲突的元数据顶掉
 - `kind=metadata` 是标题与艺人集合的规范化 JSON，用于流媒体与未知路径的回退
 - `kind=legacy` 保存旧库的 `music_id`，只用于追溯，不参与新播放的匹配
 - `*_at_play` 是播放当时的元数据快照，只增不改；`artists_at_play` 存 JSON 数组，`completion` 是收听秒数除以片段长度并截断到 0 到 1，`seeked` 表示从非零位置开始或在片段内检测到位置跳变
+- `metadata_source` 是快照来源（`fb2k` 或 `file`），`metadata_mismatch` 是文件标签与播放器值都有但不一致的字段名列表
 
 `play_sessions` 是进行中片段的会话日志，每条播放记录一行，正常结束时与对应的 `play_segments` 行在同一事务里切换。它不保存历史，只保存当前这一段；启动时遗留的行会转成 `recovered` 片段。
 
@@ -159,6 +189,8 @@ uv run ruff format --check src tests
 uv run ty check
 uv run pytest
 ```
+
+本地开发用 `uv sync --all-groups --all-extras` 安装测试所需的可选依赖，CI 也按同样的方式同步。
 
 数据库结构版本记录在 `schema_version` 表，迁移列表在 `src/fb2k_statistic/db/migrations.py`。
 

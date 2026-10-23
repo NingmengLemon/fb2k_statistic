@@ -53,6 +53,9 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("artist_join", "database_artist_delimiter"),
     )
 
+    library_roots: list[str] = Field(default_factory=list)
+    library_timeout: float = Field(default=2.0, gt=0.0)
+
     retry_interval: float = Field(default=2.0, ge=0.0)
     max_retry_interval: float = Field(default=60.0, ge=1.0)
     request_timeout: float = Field(default=10.0, gt=0.0)

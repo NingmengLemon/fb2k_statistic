@@ -8,6 +8,7 @@ import logging
 import signal
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -18,8 +19,15 @@ from fb2k_statistic.beefweb import BeefwebClient
 from fb2k_statistic.collector.tracker import PlaybackTracker
 from fb2k_statistic.config import Settings
 from fb2k_statistic.db.repository import TrackRepository
-from fb2k_statistic.domain import CompletedSegment, OpenPlaySession, PlaybackSnapshot, TrackMetadata
+from fb2k_statistic.domain import (
+    CompletedSegment,
+    OpenPlaySession,
+    PlaybackSnapshot,
+    TrackKey,
+    TrackMetadata,
+)
 from fb2k_statistic.heartbeat import RUNNING, STOPPED, write_heartbeat
+from fb2k_statistic.library import TagReader, merge_library_metadata
 from fb2k_statistic.models import PlayerState
 from fb2k_statistic.utils.artists import split_artists
 from fb2k_statistic.utils.time import utcnow
@@ -92,6 +100,7 @@ class CollectorService:
         stop_poll_interval: float = 2.0,
         heartbeat_path: Path | None = None,
         install_signal_handlers: bool = True,
+        library_reader: TagReader | None = None,
     ) -> None:
         self._settings = settings
         self._session_factory = session_factory
@@ -104,6 +113,11 @@ class CollectorService:
         self._stop_poll_interval = stop_poll_interval
         self._heartbeat_path = heartbeat_path
         self._install_signal_handlers = install_signal_handlers
+        self._library_reader = library_reader
+        self._enriched_key: TrackKey | None = None
+        self._enriched_metadata: TrackMetadata | None = None
+        self._enriched_source = "fb2k"
+        self._enriched_mismatch: tuple[str, ...] = ()
         self._started_at = datetime.now(UTC)
         self._pending: list[CompletedSegment] = []
         self._journaled_session_id: str | None = None
@@ -155,6 +169,7 @@ class CollectorService:
                         monotonic_fn=self._monotonic,
                         now_fn=self._now,
                     )
+                    snapshot = await self._enrich(snapshot)
                     await self._persist(self._tracker.handle(snapshot))
                     await self._sync_session()
                     backoff = max(self._settings.retry_interval, 0.1)
@@ -257,6 +272,51 @@ class CollectorService:
             except Exception as exc:
                 logger.warning("checkpoint task failed: %s", exc)
 
+    async def _enrich(self, snapshot: PlaybackSnapshot) -> PlaybackSnapshot:
+        """Replace player metadata with file tags for the current play.
+
+        The first observation of a play may wait for a disk read; later
+        observations reuse the result so a slow or missing file cannot delay
+        every update. A failed read keeps the beefweb values for the whole
+        play instead of retrying on each snapshot.
+        """
+        metadata = snapshot.metadata
+        if self._library_reader is None or metadata is None:
+            return snapshot
+
+        key = metadata.play_key
+        if key == self._enriched_key and self._enriched_metadata is not None:
+            return replace(
+                snapshot,
+                metadata=self._enriched_metadata,
+                metadata_source=self._enriched_source,
+                metadata_mismatch=self._enriched_mismatch,
+            )
+
+        self._enriched_key = key
+        self._enriched_metadata = metadata
+        self._enriched_source = snapshot.metadata_source
+        self._enriched_mismatch = snapshot.metadata_mismatch
+
+        tags = await self._library_reader.read_async(metadata.path)
+        if tags is None:
+            return snapshot
+        merged = merge_library_metadata(
+            metadata,
+            tags,
+            delimiters=self._settings.artist_delimiters,
+            preserved=self._settings.preserved_artists,
+        )
+        self._enriched_metadata = merged.metadata
+        self._enriched_source = merged.source
+        self._enriched_mismatch = merged.mismatch
+        return replace(
+            snapshot,
+            metadata=merged.metadata,
+            metadata_source=merged.source,
+            metadata_mismatch=merged.mismatch,
+        )
+
     async def _heartbeat_forever(self) -> None:
         while True:
             await self._write_heartbeat(RUNNING)
@@ -336,16 +396,13 @@ class CollectorService:
         except Exception:
             logger.debug("could not refresh player state before shutdown", exc_info=True)
             return
-        await self._persist(
-            self._tracker.handle(
-                snapshot_from_player(
-                    player,
-                    self._settings,
-                    monotonic_fn=self._monotonic,
-                    now_fn=self._now,
-                )
-            )
+        snapshot = snapshot_from_player(
+            player,
+            self._settings,
+            monotonic_fn=self._monotonic,
+            now_fn=self._now,
         )
+        await self._persist(self._tracker.handle(await self._enrich(snapshot)))
 
     def _remove_stale_stop_file(self) -> None:
         if self._stop_file is None or not self._stop_file.exists():

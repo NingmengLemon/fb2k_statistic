@@ -88,6 +88,8 @@ class TrackRepository:
         row.last_position = session.last_position
         row.last_seen = session.last_seen
         _apply_snapshot(row, session.metadata, session.seeked)
+        row.metadata_source = session.metadata_source
+        row.metadata_mismatch = list(session.metadata_mismatch) or None
         return row
 
     def refresh_session(self, session: OpenPlaySession) -> bool:
@@ -103,6 +105,8 @@ class TrackRepository:
         row.last_position = session.last_position
         row.last_seen = session.last_seen
         _apply_snapshot(row, session.metadata, session.seeked)
+        row.metadata_source = session.metadata_source
+        row.metadata_mismatch = list(session.metadata_mismatch) or None
         return True
 
     def close_session(self, session_id: str | None) -> None:
@@ -121,6 +125,8 @@ class TrackRepository:
             track,
             metadata=segment.metadata,
             seeked=segment.seeked,
+            metadata_source=segment.metadata_source,
+            metadata_mismatch=segment.metadata_mismatch,
             session_id=segment.session_id,
             started_at=segment.started_at,
             listened_seconds=segment.listened_seconds,
@@ -142,6 +148,8 @@ class TrackRepository:
         end_position: float | None,
         end_reason: SegmentEndReason,
         seeked: bool = False,
+        metadata_source: str = "fb2k",
+        metadata_mismatch: tuple[str, ...] = (),
         source: str = "collector",
     ) -> PlaySegment | None:
         """Store a segment once and close its journal row.
@@ -167,6 +175,8 @@ class TrackRepository:
         )
         _apply_snapshot(row, metadata, seeked)
         row.completion = _completion(listened_seconds, metadata.length_seconds)
+        row.metadata_source = metadata_source
+        row.metadata_mismatch = list(metadata_mismatch) or None
         self._session.add(row)
         return row
 

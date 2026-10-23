@@ -1,6 +1,6 @@
 [project]
 name = "fb2k-statistic"
-version = "0.6.0"
+version = "0.7.0"
 description = "Playback statistics collector for foobar2000, driven by the beefweb plugin"
 readme = "README.md"
 license = { text = "MIT" }
@@ -16,6 +16,9 @@ dependencies = [
 
 [project.scripts]
 fb2k-statistic = "fb2k_statistic.cli:main"
+
+[project.optional-dependencies]
+library = ["tinytag>=2.3"]
 
 [dependency-groups]
 dev = [

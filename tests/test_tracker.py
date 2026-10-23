@@ -24,6 +24,9 @@ class Clock:
         state: PlaybackState,
         metadata: TrackMetadata | None,
         position: float,
+        *,
+        source: str = "fb2k",
+        mismatch: tuple[str, ...] = (),
     ) -> PlaybackSnapshot:
         return PlaybackSnapshot(
             state=state,
@@ -32,6 +35,8 @@ class Clock:
             duration=180.0,
             monotonic=self.mono,
             wall_time=self.wall,
+            metadata_source=source,
+            metadata_mismatch=mismatch,
         )
 
 
@@ -250,3 +255,20 @@ def test_checkpoint_carries_the_seek_flag(tracker: PlaybackTracker, clock: Clock
 
     assert checkpoint is not None
     assert checkpoint.seeked is True
+
+
+def test_segment_carries_the_metadata_trace(tracker: PlaybackTracker, clock: Clock) -> None:
+    tracker.handle(clock.snapshot("playing", meta("A"), 0, source="file", mismatch=("title",)))
+    checkpoint = tracker.checkpoint(clock.mono, clock.wall)
+    assert checkpoint is not None
+    assert checkpoint.metadata_source == "file"
+    assert checkpoint.metadata_mismatch == ("title",)
+
+    clock.advance(2)
+    segments = tracker.handle(
+        clock.snapshot("paused", meta("A"), 2, source="file", mismatch=("title",))
+    )
+
+    assert len(segments) == 1
+    assert segments[0].metadata_source == "file"
+    assert segments[0].metadata_mismatch == ("title",)

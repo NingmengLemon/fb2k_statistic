@@ -29,6 +29,8 @@ from fb2k_statistic.db.migrations import current_schema_version, upgrade_schema
 from fb2k_statistic.db.recovery import recover_open_sessions
 from fb2k_statistic.doctor import has_failures, render_checks, run_doctor
 from fb2k_statistic.errors import ConfigError, Fb2kStatisticError, MaintenanceError
+from fb2k_statistic.library import LibraryReader
+from fb2k_statistic.library.check import check_library
 from fb2k_statistic.logging_setup import configure_logging
 from fb2k_statistic.status import collect_status, render_status
 from fb2k_statistic.utils.urls import redact_url
@@ -70,6 +72,8 @@ def dispatch(args: argparse.Namespace) -> int:
             return command_doctor(args, settings)
         case "identity":
             return command_identity(args, settings)
+        case "library":
+            return command_library(args, settings)
         case "migrate-legacy":
             return command_migrate(args, settings)
         case "db":
@@ -145,12 +149,17 @@ def command_run(args: argparse.Namespace, settings: Settings) -> int:
             password=settings.password_value,
             request_timeout=settings.request_timeout,
         )
+        reader = LibraryReader(
+            timeout=settings.library_timeout,
+            roots=settings.library_roots,
+        )
         service = CollectorService(
             settings,
             session_factory,
             client,
             stop_file=stop_path_for_url(database_url),
             heartbeat_path=heartbeat_path_for_url(database_url),
+            library_reader=reader,
         )
         logger.info("collecting from %s", settings.api_root)
         try:
@@ -272,6 +281,39 @@ def _print_maintenance(report: _MaintenanceReport, *, json_output: bool) -> None
         print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
     else:
         print(report.render())
+
+
+def command_library(args: argparse.Namespace, settings: Settings) -> int:
+    reader = LibraryReader(
+        timeout=settings.library_timeout,
+        roots=settings.library_roots,
+    )
+    if not reader.available:
+        raise ConfigError(
+            "tinytag is not installed; install the library extra with `uv sync --extra library`"
+        )
+    database_url = settings.resolve_database_url(args.config)
+    engine = create_db_engine(database_url)
+    try:
+        if current_schema_version(engine) == 0:
+            raise MaintenanceError(
+                "database is not initialized; run `db upgrade` or start the collector"
+            )
+        report = check_library(
+            create_session_factory(engine),
+            reader,
+            artist_join=settings.artist_join,
+            delimiters=settings.artist_delimiters,
+            preserved=settings.preserved_artists,
+            limit=None if args.all else args.limit,
+        )
+    finally:
+        engine.dispose()
+    if args.json:
+        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(report.render())
+    return 1 if report.problems else 0
 
 
 def command_inspect(settings: Settings) -> int:
@@ -424,6 +466,17 @@ def build_parser() -> argparse.ArgumentParser:
     merge.add_argument("target", help="track id or exact file path")
     merge.add_argument("--dry-run", action="store_true", help="print the plan only")
     merge.add_argument("--json", action="store_true", help="print machine-readable JSON")
+
+    library = commands.add_parser("library", help="inspect the local music library")
+    library_commands = library.add_subparsers(dest="library_action", required=True)
+    check = library_commands.add_parser(
+        "check",
+        parents=[common],
+        help="compare file tags with recorded metadata",
+    )
+    check.add_argument("--limit", type=int, default=200, help="maximum number of paths to read")
+    check.add_argument("--all", action="store_true", help="check every known path")
+    check.add_argument("--json", action="store_true", help="print machine-readable JSON")
 
     migrate = commands.add_parser(
         "migrate-legacy", parents=[common], help="import the legacy SQLite database"

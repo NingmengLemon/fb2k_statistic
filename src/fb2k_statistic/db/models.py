@@ -80,6 +80,8 @@ class PlaySegment(Base):
     path_at_play: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     completion: Mapped[float | None] = mapped_column(Float, nullable=True)
     seeked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    metadata_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    metadata_mismatch: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
     track: Mapped[Track] = relationship(back_populates="segments")
@@ -111,6 +113,8 @@ class PlaySession(Base):
     length_at_play: Mapped[float | None] = mapped_column(Float, nullable=True)
     path_at_play: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     seeked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    metadata_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    metadata_mismatch: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
     track: Mapped[Track] = relationship()

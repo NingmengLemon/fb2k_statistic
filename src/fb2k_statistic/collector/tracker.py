@@ -39,6 +39,8 @@ class _OpenSegment:
     last_state: PlaybackState
     listened: float = 0.0
     seeked: bool = False
+    metadata_source: str = "fb2k"
+    metadata_mismatch: tuple[str, ...] = ()
 
 
 class PlaybackTracker:
@@ -83,6 +85,8 @@ class PlaybackTracker:
             last_position=segment.last_position,
             last_seen=now,
             seeked=segment.seeked,
+            metadata_source=segment.metadata_source,
+            metadata_mismatch=segment.metadata_mismatch,
         )
 
     def handle(self, snapshot: PlaybackSnapshot) -> list[CompletedSegment]:
@@ -118,6 +122,8 @@ class PlaybackTracker:
                     last_position=snapshot.position,
                     last_state="playing",
                     seeked=snapshot.position > _START_SEEK_THRESHOLD_SECONDS,
+                    metadata_source=snapshot.metadata_source,
+                    metadata_mismatch=snapshot.metadata_mismatch,
                 )
             return completed
 
@@ -126,6 +132,8 @@ class PlaybackTracker:
         segment.last_position = snapshot.position
         if metadata is not None:
             segment.metadata = metadata
+            segment.metadata_source = snapshot.metadata_source
+            segment.metadata_mismatch = snapshot.metadata_mismatch
 
         if snapshot.state == "paused":
             completed.append(self._close("pause"))
@@ -160,4 +168,6 @@ class PlaybackTracker:
             end_reason=reason,
             session_id=segment.id,
             seeked=segment.seeked,
+            metadata_source=segment.metadata_source,
+            metadata_mismatch=segment.metadata_mismatch,
         )

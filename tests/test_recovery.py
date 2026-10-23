@@ -28,6 +28,8 @@ def open_session(*, listened_seconds: float = 42.0) -> OpenPlaySession:
         last_position=52.0,
         last_seen=datetime(2026, 1, 1, 12, 0, 42),
         seeked=True,
+        metadata_source="file",
+        metadata_mismatch=("title",),
     )
 
 
@@ -66,6 +68,8 @@ def test_journal_row_becomes_a_recovered_segment(
         assert segment.path_at_play == "D:/Music/song.flac"
         assert segment.completion == pytest.approx(0.42)
         assert segment.seeked is True
+        assert segment.metadata_source == "file"
+        assert segment.metadata_mismatch == ["title"]
 
 
 def test_recovery_is_idempotent(session_factory: sessionmaker[Session]) -> None:

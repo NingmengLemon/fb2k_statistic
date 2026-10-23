@@ -139,6 +139,33 @@ def test_segment_is_persisted_with_foreign_key(session_factory: sessionmaker[Ses
         assert stored.path_at_play == "D:/Music/song.flac"
         assert stored.completion is None
         assert stored.seeked is False
+        assert stored.metadata_source == "fb2k"
+        assert stored.metadata_mismatch is None
+
+
+def test_segment_records_the_metadata_trace(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        repository = TrackRepository(session)
+        track = repository.get_or_create(make_metadata())
+        segment = CompletedSegment(
+            metadata=make_metadata(),
+            started_at=datetime(2026, 1, 1, 12, 0, 0),
+            listened_seconds=10.0,
+            start_position=0.0,
+            end_position=10.0,
+            end_reason="pause",
+            metadata_source="file",
+            metadata_mismatch=("title", "album"),
+        )
+        repository.add_segment(track, segment)
+        session.commit()
+
+        stored = session.scalar(select(PlaySegment))
+        assert stored is not None
+        assert stored.metadata_source == "file"
+        assert stored.metadata_mismatch == ["title", "album"]
 
 
 def test_segment_snapshot_survives_a_later_retag(
