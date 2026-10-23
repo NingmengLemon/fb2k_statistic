@@ -190,3 +190,6 @@ fb2kstat.lock
 !/start.cmd
 *.db.stop
 *.db.heartbeat
+
+# local reference checkouts
+/.reference/

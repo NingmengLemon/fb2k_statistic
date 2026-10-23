@@ -91,6 +91,7 @@ class CollectorService:
         stop_file: Path | None = None,
         stop_poll_interval: float = 2.0,
         heartbeat_path: Path | None = None,
+        install_signal_handlers: bool = True,
     ) -> None:
         self._settings = settings
         self._session_factory = session_factory
@@ -102,6 +103,7 @@ class CollectorService:
         self._stop_file = stop_file
         self._stop_poll_interval = stop_poll_interval
         self._heartbeat_path = heartbeat_path
+        self._install_signal_handlers = install_signal_handlers
         self._started_at = datetime.now(UTC)
         self._pending: list[CompletedSegment] = []
         self._journaled_session_id: str | None = None
@@ -110,7 +112,8 @@ class CollectorService:
 
     async def run(self) -> None:
         stop = asyncio.Event()
-        _install_stop_handlers(stop)
+        if self._install_signal_handlers:
+            _install_stop_handlers(stop)
         self._remove_stale_stop_file()
 
         stream = asyncio.create_task(self._stream_forever(), name="beefweb-stream")

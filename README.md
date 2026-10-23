@@ -162,10 +162,12 @@ uv run pytest
 
 数据库结构版本记录在 `schema_version` 表，迁移列表在 `src/fb2k_statistic/db/migrations.py`。
 
+`tests/fake_beefweb.py` 是一个可编排的假 beefweb 服务，`tests/test_e2e.py` 用它驱动真实的采集循环，覆盖播放、暂停、切歌、断流重连、退避与停止，不需要启动 foobar2000。需要对照协议时可以把 beefweb 源码克隆到 `.reference/beefweb`，该目录已被忽略。
+
 ## 说明
 
 - 时间统一存为 UTC 的无时区 datetime，SQLite 不保留时区信息
 - SQLite 开启 WAL、外键、FULL 同步与 5 秒忙等待，既允许采集器写入时其他进程只读，也让已提交的检查点在断电后仍然存在
 - 锁、停止文件与心跳文件都放在数据库旁边，后缀分别是 `.lock`、`.stop`、`.heartbeat`
 - 本程序只读 beefweb，不修改 foobar2000 的任何配置
-- `config.json`、数据库与 `backups/` 都在 `.gitignore` 内
+- `config.json`、数据库、`backups/` 与 `.reference/` 都在 `.gitignore` 内
