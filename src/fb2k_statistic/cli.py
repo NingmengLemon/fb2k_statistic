@@ -7,9 +7,10 @@ import asyncio
 import json
 import logging
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from datetime import datetime
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, TextIO
 
 from pydantic import ValidationError
 
@@ -29,6 +30,13 @@ from fb2k_statistic.db.migrations import current_schema_version, upgrade_schema
 from fb2k_statistic.db.recovery import recover_open_sessions
 from fb2k_statistic.doctor import has_failures, render_checks, run_doctor
 from fb2k_statistic.errors import ConfigError, Fb2kStatisticError, MaintenanceError
+from fb2k_statistic.export import (
+    PlayRecord,
+    iter_play_records,
+    parse_timestamp,
+    write_json_array,
+    write_jsonl,
+)
 from fb2k_statistic.library import LibraryReader
 from fb2k_statistic.library.check import check_library
 from fb2k_statistic.logging_setup import configure_logging
@@ -74,6 +82,8 @@ def dispatch(args: argparse.Namespace) -> int:
             return command_identity(args, settings)
         case "library":
             return command_library(args, settings)
+        case "export":
+            return command_export(args, settings)
         case "migrate-legacy":
             return command_migrate(args, settings)
         case "db":
@@ -316,6 +326,57 @@ def command_library(args: argparse.Namespace, settings: Settings) -> int:
     return 1 if report.problems else 0
 
 
+def command_export(args: argparse.Namespace, settings: Settings) -> int:
+    since = _parse_export_time(args.since)
+    until = _parse_export_time(args.until)
+    if since is not None and until is not None and since >= until:
+        raise ConfigError("--since must be earlier than --until")
+    if args.output is None and sys.stdout is None:
+        raise ConfigError("no console output is available; pass --output")
+
+    database_url = settings.resolve_database_url(args.config)
+    engine = create_db_engine(database_url)
+    try:
+        version = current_schema_version(engine)
+        if version < 3:
+            raise MaintenanceError(
+                f"database schema {version} cannot export playback snapshots; run `db upgrade`"
+            )
+        factory = create_session_factory(engine)
+        with factory() as session:
+            records = iter_play_records(
+                session,
+                artist_join=settings.artist_join,
+                since=since,
+                until=until,
+            )
+            if args.output is not None:
+                args.output.parent.mkdir(parents=True, exist_ok=True)
+                with args.output.open("w", encoding="utf-8", newline="\n") as stream:
+                    count = _write_export(records, stream, args.format)
+            else:
+                count = _write_export(records, sys.stdout, args.format)
+    finally:
+        engine.dispose()
+    logger.info("exported %d play(s)", count)
+    return 0
+
+
+def _parse_export_time(value: str | None) -> datetime | None:
+    if value is None:
+        return None
+    try:
+        return parse_timestamp(value)
+    except ValueError as exc:
+        raise ConfigError(f"invalid timestamp: {value}") from exc
+
+
+def _write_export(records: Iterable[PlayRecord], stream: TextIO, fmt: str) -> int:
+    if fmt == "json":
+        return write_json_array(records, stream)
+    return write_jsonl(records, stream)
+
+
 def command_inspect(settings: Settings) -> int:
     payload = asyncio.run(_inspect(settings))
     print(json.dumps(payload, ensure_ascii=False, indent=2))
@@ -477,6 +538,14 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--limit", type=int, default=200, help="maximum number of paths to read")
     check.add_argument("--all", action="store_true", help="check every known path")
     check.add_argument("--json", action="store_true", help="print machine-readable JSON")
+
+    export = commands.add_parser(
+        "export", parents=[common], help="export plays as a stable JSONL or JSON contract"
+    )
+    export.add_argument("--since", default=None, metavar="ISO", help="inclusive start, UTC")
+    export.add_argument("--until", default=None, metavar="ISO", help="exclusive end, UTC")
+    export.add_argument("--format", choices=["jsonl", "json"], default="jsonl")
+    export.add_argument("--output", type=Path, default=None, help="write to a file")
 
     migrate = commands.add_parser(
         "migrate-legacy", parents=[common], help="import the legacy SQLite database"

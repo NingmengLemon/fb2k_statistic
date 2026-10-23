@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -8,7 +9,7 @@ from sqlalchemy import select
 
 from fb2k_statistic.cli import main
 from fb2k_statistic.db.engine import create_db_engine, create_session_factory
-from fb2k_statistic.db.models import Track, TrackIdentity
+from fb2k_statistic.db.models import PlaySegment, Track, TrackIdentity
 from fb2k_statistic.doctor import Check
 
 
@@ -29,6 +30,79 @@ def prepare_identity_db(tmp_path: Path) -> Path:
         session.commit()
     engine.dispose()
     return config
+
+
+def prepare_export_db(tmp_path: Path) -> Path:
+    config = write_config(tmp_path, {"database_url": "sqlite:///export.db"})
+    assert main(["db", "upgrade", "--config", str(config), "--log-level", "ERROR"]) == 0
+    engine = create_db_engine(f"sqlite:///{tmp_path / 'export.db'}")
+    with create_session_factory(engine)() as session:
+        track = Track(id="t" * 32, title="Track", artists="A")
+        session.add(track)
+        session.add(
+            PlaySegment(
+                id="s1",
+                track_id=track.id,
+                started_at=datetime(2026, 1, 1, 12, 0, 0),
+                listened_seconds=10.0,
+                end_reason="pause",
+                source="collector",
+                title_at_play="Song",
+                artists_at_play=["A"],
+                length_at_play=100.0,
+                completion=0.1,
+            )
+        )
+        session.commit()
+    engine.dispose()
+    return config
+
+
+def test_export_writes_jsonl(tmp_path: Path, capsys) -> None:
+    config = prepare_export_db(tmp_path)
+    capsys.readouterr()
+
+    code = main(["export", "--config", str(config), "--log-level", "ERROR"])
+
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert code == 0
+    assert len(lines) == 1
+    assert lines[0]["segment_id"] == "s1"
+    assert lines[0]["title"] == "Song"
+    assert lines[0]["completion"] == 0.1
+
+
+def test_export_filters_and_writes_a_file(tmp_path: Path) -> None:
+    config = prepare_export_db(tmp_path)
+    output = tmp_path / "plays.json"
+
+    code = main(
+        [
+            "export",
+            "--format",
+            "json",
+            "--since",
+            "2026-01-02",
+            "--output",
+            str(output),
+            "--config",
+            str(config),
+            "--log-level",
+            "ERROR",
+        ]
+    )
+
+    assert code == 0
+    assert json.loads(output.read_text(encoding="utf-8")) == []
+
+
+def test_export_rejects_an_invalid_since(tmp_path: Path, capsys) -> None:
+    config = prepare_export_db(tmp_path)
+
+    code = main(["export", "--since", "nope", "--config", str(config), "--log-level", "ERROR"])
+
+    assert code == 2
+    assert "invalid timestamp" in capsys.readouterr().err
 
 
 def test_config_show_redacts_credentials(tmp_path: Path, capsys) -> None:

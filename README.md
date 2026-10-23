@@ -77,6 +77,7 @@ uv run fb2k-statistic identity conflicts         # 重复曲目、非规范路�
 uv run fb2k-statistic identity relocate --old D:/Music --new E:/Music --dry-run
 uv run fb2k-statistic identity merge <source> <target> --dry-run
 uv run fb2k-statistic library check              # 对比记录与文件标签，默认抽查 200 条
+uv run fb2k-statistic export --since 2026-01-01 --output plays.jsonl
 uv run fb2k-statistic config show                # 打印生效配置，凭据打码
 uv run fb2k-statistic stop                       # 通知正在运行的采集器落盘退出
 uv run fb2k-statistic db upgrade                 # 应用结构迁移
@@ -123,6 +124,33 @@ uv run fb2k-statistic library check --all --json
 ```
 
 它会分别列出文件不存在、文件不可读、文件没有可用标签、以及字段不一致的条目，有任一问题时退出码为 1。
+
+## 导出契约
+
+推荐项目等下游消费方不必直接读库，用 `export` 拿固定字段：
+
+```powershell
+uv run fb2k-statistic export --since 2026-01-01 --output plays.jsonl
+uv run fb2k-statistic export --since 2026-10-01 --until 2026-11-01 --format json
+```
+
+默认按时间顺序输出 JSONL，一行一条；`--format json` 输出数组。`--since` 含起点，`--until` 不含终点，只写日期时按 UTC 零点处理。数据库需要是结构版本 3 或更高，旧库先跑 `db upgrade`。
+
+| 字段 | 类型 | 含义 |
+| --- | --- | --- |
+| `segment_id` | string | 片段 ID，稳定且唯一 |
+| `track_id` | string | 曲目 ID |
+| `played_at` | string | 片段开始时间，UTC，ISO 8601 带 `Z` |
+| `listened_seconds` | number | 收听秒数，保留 3 位小数 |
+| `completion` | number 或 null | 收听比例 0 到 1，保留 6 位；长度未知时为 null |
+| `seeked` | boolean | 从非零位置开始或片段内跳转 |
+| `title` | string | 播放当时的标题，缺失时回退到当前曲目 |
+| `artists` | array | 播放当时的艺人列表 |
+| `album` | string 或 null | 播放当时的专辑 |
+| `source` | string | 片段来源，如 `collector`、`legacy`、`recovered` |
+| `schema_version` | number | 导出时的数据库结构版本 |
+
+字段值优先取片段里的播放快照，旧片段没有快照时回退到当前曲目元数据。导出是流式只读查询，采集器运行时也可以执行。
 
 ## 开机自启
 
