@@ -77,6 +77,13 @@ def test_absolute_sqlite_url_is_untouched(tmp_path: Path) -> None:
     assert settings.resolve_database_url(path) == absolute
 
 
+def test_relative_log_file_resolves_against_config_dir(tmp_path: Path) -> None:
+    path = write_config(tmp_path, {"log_file": "logs/app.log"})
+    settings = load_settings(path)
+
+    assert settings.resolve_log_file(path) == (tmp_path / "logs" / "app.log").resolve()
+
+
 def test_password_is_not_rendered(tmp_path: Path) -> None:
     path = write_config(tmp_path, {"password": "topsecret"})
     settings = load_settings(path)

@@ -61,8 +61,13 @@ def load_and_configure(args: argparse.Namespace) -> Settings:
 
     settings = load_settings(config_path)
     level = args.log_level or settings.log_level
-    log_file = args.log_file or (Path(settings.log_file) if settings.log_file else None)
-    configure_logging(level, log_file)
+    log_file = args.log_file or settings.resolve_log_file(config_path)
+    configure_logging(
+        level,
+        log_file,
+        max_bytes=settings.log_max_bytes,
+        backup_count=settings.log_backup_count,
+    )
     return settings
 
 

@@ -56,6 +56,8 @@ class Settings(BaseSettings):
     record_threshold: float = Field(default=0.0, ge=0.0)
     log_level: str = "INFO"
     log_file: str | None = None
+    log_max_bytes: int = Field(default=5_000_000, ge=0)
+    log_backup_count: int = Field(default=3, ge=0)
 
     @field_validator("api_root")
     @classmethod
@@ -109,6 +111,16 @@ class Settings(BaseSettings):
             return self.database_url
         base = config_path.parent if config_path else Path.cwd()
         return f"{prefix}{(base / raw_path).resolve()}"
+
+    def resolve_log_file(self, config_path: Path | None = None) -> Path | None:
+        """Resolve a relative log path against the config file directory."""
+        if not self.log_file:
+            return None
+        path = Path(self.log_file)
+        if path.is_absolute():
+            return path
+        base = config_path.parent if config_path else Path.cwd()
+        return (base / path).resolve()
 
 
 def load_settings(config_path: Path | None = None) -> Settings:

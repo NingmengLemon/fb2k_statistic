@@ -186,3 +186,5 @@ fb2kstat.lock
 *.db-wal
 *.db-shm
 /fb2kstat.log
+/startup-error.log
+!/start.cmd

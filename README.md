@@ -41,7 +41,8 @@ Copy-Item config.example.json config.json
 | `record_threshold` | `0.0` | 小于该秒数的片段不写库 |
 | `retry_interval` / `max_retry_interval` | `2.0` / `60.0` | 重连退避 |
 | `request_timeout` | `10.0` | 单次请求超时 |
-| `log_level` / `log_file` | `INFO` / 空 | 日志设置 |
+| `log_level` / `log_file` | `INFO` / 空 | 日志设置，相对路径按配置文件目录解析 |
+| `log_max_bytes` / `log_backup_count` | `5000000` / `3` | 日志按大小轮转 |
 
 优先级从高到低：命令行参数、环境变量（`FB2K_` 前缀）、`.env`、`config.json`。例如 `FB2K_LOG_LEVEL=DEBUG` 可以临时打开调试日志。
 
@@ -62,6 +63,18 @@ uv run fb2k-statistic db upgrade                 # 应用结构迁移
 uv run fb2k-statistic db version
 uv run fb2k-statistic run --run-for 30           # 跑 30 秒后退出，用于冒烟测试
 ```
+
+## 开机自启
+
+[`start.cmd`](start.cmd) 是自启入口。把它的快捷方式放进启动文件夹（`shell:startup`）即可。
+
+脚本用虚拟环境里的 `pythonw.exe` 启动，cmd 窗口会闪一下，之后不再有窗口。手动验证时可以带参数：
+
+```powershell
+.\start.cmd --run-for 15
+```
+
+日志写到 `fb2kstat.log`，默认按 5 MB 轮转、保留 3 份。虚拟环境不存在时脚本不会挂住窗口，而是把错误写进 `startup-error.log` 并退出。
 
 ## 数据模型
 
