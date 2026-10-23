@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,10 +38,11 @@ def write_heartbeat(
     started_at: datetime,
     version: str,
     now: datetime | None = None,
+    pid: int | None = None,
 ) -> Heartbeat:
     """Atomically replace the heartbeat file and return what was written."""
     heartbeat = Heartbeat(
-        pid=os.getpid(),
+        pid=pid if pid is not None else os.getpid(),
         state=state,
         started_at=_as_utc(started_at),
         updated_at=_as_utc(now or datetime.now(UTC)),
@@ -58,12 +60,29 @@ def write_heartbeat(
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             json.dump(payload, handle, ensure_ascii=False)
-        os.replace(temporary, path)
+        _replace_with_retry(temporary, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(temporary)
         raise
     return heartbeat
+
+
+def _replace_with_retry(source: str, target: Path) -> None:
+    """Replace the heartbeat, tolerating a reader that briefly blocks delete.
+
+    Windows refuses the rename while another process holds the file without
+    delete sharing; a short retry is enough because readers close quickly.
+    """
+    for attempt in range(3):
+        try:
+            os.replace(source, target)
+        except PermissionError:
+            if attempt == 2:
+                raise
+            time.sleep(0.01)
+        else:
+            return
 
 
 def read_heartbeat(path: Path | None) -> Heartbeat | None:

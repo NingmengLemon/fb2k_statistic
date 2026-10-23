@@ -28,6 +28,7 @@ COLUMNS = ("%path%", "%title%", "%artist%", "%album%", "%length_seconds_fp%")
 _MISSING_FIELD = "?"
 _MAX_PENDING = 1000
 _PERSIST_ATTEMPTS = 3
+_CHECKPOINT_RETRY_SECONDS = 5.0
 
 logger = logging.getLogger(__name__)
 
@@ -103,8 +104,9 @@ class CollectorService:
         self._heartbeat_path = heartbeat_path
         self._started_at = datetime.now(UTC)
         self._pending: list[CompletedSegment] = []
-        self._session_id_attempted: str | None = None
-        self._next_checkpoint = 0.0
+        self._journaled_session_id: str | None = None
+        self._next_checkpoint_at = 0.0
+        self._checkpoint_in_flight = False
 
     async def run(self) -> None:
         stop = asyncio.Event()
@@ -192,56 +194,70 @@ class CollectorService:
                 logger.info("saved %d segment(s)", saved)
                 return
 
-    async def _sync_session(self) -> None:
+    async def _sync_session(self, *, force: bool = False) -> None:
         """Mirror the open segment into the journal.
 
-        The row is written as soon as a segment opens and refreshed at most
-        once per ``checkpoint_interval``. Failures are logged and retried at the
-        next interval: a broken journal must never stop playback recording.
+        A new session is inserted as soon as it opens; later writes are
+        update-only and throttled to ``checkpoint_interval``. ``force`` lets the
+        periodic task bypass the throttle so a silent stream cannot widen the
+        recovery window. A vanished row means the segment finished, so a
+        refresh never recreates it.
         """
         session_id = self._tracker.open_session_id
         if session_id is None:
-            self._session_id_attempted = None
+            self._journaled_session_id = None
+            self._next_checkpoint_at = 0.0
+            return
+        if self._checkpoint_in_flight:
             return
 
         now = self._monotonic()
-        if session_id == self._session_id_attempted and now < self._next_checkpoint:
+        create = session_id != self._journaled_session_id
+        if not create and not force and now < self._next_checkpoint_at:
             return
         checkpoint = self._tracker.checkpoint(now, self._now())
         if checkpoint is None:
             return
 
-        self._session_id_attempted = session_id
-        self._next_checkpoint = now + self._settings.checkpoint_interval
+        self._checkpoint_in_flight = True
         try:
-            await asyncio.to_thread(self._save_session_sync, checkpoint)
+            await asyncio.to_thread(self._save_session_sync, checkpoint, create)
         except Exception as exc:
             logger.warning("could not checkpoint the open segment: %s", exc)
+            retry = min(_CHECKPOINT_RETRY_SECONDS, self._settings.checkpoint_interval)
+            self._next_checkpoint_at = now + retry
+        else:
+            self._journaled_session_id = session_id
+            self._next_checkpoint_at = now + self._settings.checkpoint_interval
+        finally:
+            self._checkpoint_in_flight = False
 
-    def _save_session_sync(self, checkpoint: OpenPlaySession) -> None:
+    def _save_session_sync(self, checkpoint: OpenPlaySession, create: bool) -> None:
         with self._session_factory() as session:
             repository = TrackRepository(session, artist_join=self._settings.artist_join)
-            repository.save_session(checkpoint)
+            if create:
+                repository.save_session(checkpoint)
+            elif not repository.refresh_session(checkpoint):
+                logger.debug(
+                    "journal row for %s is gone; the segment is already stored", checkpoint.id
+                )
+                return
             session.commit()
 
     async def _checkpoint_forever(self) -> None:
-        """Refresh the journal even when the stream sends no snapshots.
-
-        beefweb may stay silent while the stream is connected, and a stalled
-        stream must not widen the recovery window.
-        """
-        interval = max(1.0, self._settings.checkpoint_interval / 2)
+        """Refresh the journal even when the stream sends no snapshots."""
+        interval = max(1.0, self._settings.checkpoint_interval)
         while True:
-            await asyncio.sleep(interval)
+            await self._sleep(interval)
             try:
-                await self._sync_session()
+                await self._sync_session(force=True)
             except Exception as exc:
                 logger.warning("checkpoint task failed: %s", exc)
 
     async def _heartbeat_forever(self) -> None:
         while True:
             await self._write_heartbeat(RUNNING)
-            await asyncio.sleep(self._settings.heartbeat_interval)
+            await self._sleep(self._settings.heartbeat_interval)
 
     async def _write_heartbeat(self, state: str) -> None:
         if self._heartbeat_path is None:
@@ -286,8 +302,8 @@ class CollectorService:
                     repository.close_session(segment.session_id)
                     continue
                 track = repository.get_or_create(segment.metadata)
-                repository.add_segment(track, segment)
-                saved += 1
+                if repository.add_segment(track, segment) is not None:
+                    saved += 1
             session.commit()
         return saved
 

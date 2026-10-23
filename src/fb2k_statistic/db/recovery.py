@@ -13,7 +13,8 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from fb2k_statistic.db.models import PlaySegment, PlaySession, Track
+from fb2k_statistic.db.models import PlaySession, Track
+from fb2k_statistic.db.repository import TrackRepository
 
 logger = logging.getLogger(__name__)
 
@@ -44,26 +45,28 @@ def recover_open_sessions(
     seconds = 0.0
 
     with session_factory() as session:
+        repository = TrackRepository(session)
         rows = session.scalars(select(PlaySession)).all()
         for row in rows:
             track = session.get(Track, row.track_id)
             listened = max(0.0, row.listened_seconds)
             if track is None or listened < record_threshold:
-                session.delete(row)
+                repository.close_session(row.id)
                 skipped += 1
                 continue
-            session.add(
-                PlaySegment(
-                    id=row.id,
-                    track_id=row.track_id,
-                    started_at=row.started_at,
-                    listened_seconds=listened,
-                    start_position=row.start_position,
-                    end_position=row.last_position,
-                    end_reason="recovered",
-                )
+            segment = repository.add_finished_segment(
+                track,
+                session_id=row.id,
+                started_at=row.started_at,
+                listened_seconds=listened,
+                start_position=row.start_position,
+                end_position=row.last_position,
+                end_reason="recovered",
             )
-            session.delete(row)
+            if segment is None:
+                # The race fix in add_finished_segment stored it already.
+                skipped += 1
+                continue
             recovered += 1
             seconds += listened
             logger.warning(

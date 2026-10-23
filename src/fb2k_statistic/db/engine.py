@@ -24,7 +24,10 @@ def create_db_engine(database_url: str) -> Engine:
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.execute("PRAGMA journal_mode=WAL")
-            cursor.execute("PRAGMA synchronous=NORMAL")
+            # Full fsync makes a committed checkpoint survive power loss, not
+            # just a process kill. Writes happen at most every check point
+            # interval, so the extra sync is cheap.
+            cursor.execute("PRAGMA synchronous=FULL")
             cursor.execute("PRAGMA busy_timeout=5000")
             cursor.close()
 

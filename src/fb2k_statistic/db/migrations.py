@@ -34,10 +34,16 @@ MIGRATIONS: tuple[tuple[int, Callable[[Connection], None]], ...] = (
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 
+def legacy_schema_present(engine: Engine, *, tables: set[str] | None = None) -> bool:
+    """Whether the database still uses the pre-refactor schema."""
+    known = tables if tables is not None else set(inspect(engine).get_table_names())
+    return "schema_version" not in known and "musicitem" in known
+
+
 def upgrade_schema(engine: Engine) -> int:
     """Bring the database to the latest schema version and return it."""
     tables = set(inspect(engine).get_table_names())
-    if "schema_version" not in tables and "musicitem" in tables:
+    if legacy_schema_present(engine, tables=tables):
         raise MigrationError(
             "database contains the legacy schema; run `fb2k-statistic migrate-legacy` instead"
         )

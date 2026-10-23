@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fb2k_statistic.config import Settings
@@ -17,6 +17,7 @@ from fb2k_statistic.doctor import (
 )
 from fb2k_statistic.domain import OpenPlaySession, TrackMetadata
 from fb2k_statistic.errors import BeefwebAuthError
+from fb2k_statistic.heartbeat import RUNNING, write_heartbeat
 from fb2k_statistic.models import PlayerState
 
 
@@ -65,13 +66,28 @@ def test_missing_database_is_a_warning(tmp_path: Path) -> None:
     checks = run_doctor(settings, None, client_factory=factory_for(FakeClient()))
     results = by_name(checks)
 
-    assert results["config"].status == "ok"
+    assert results["config"].status == "warn"
+    assert "built-in defaults" in results["config"].message
     assert results["logging"].status == "ok"
     assert results["database"].status == "warn"
     assert results["beefweb"].status == "ok"
-    assert results["package"].status == "ok"
+    assert results["version"].status == "ok"
     assert not has_failures(checks)
     assert (tmp_path / "doctor.log").exists()
+
+
+def test_config_file_is_validated_when_present(tmp_path: Path) -> None:
+    config = tmp_path / "config.json"
+    config.write_text('{"api_root": "http://127.0.0.1:1/api"}', encoding="utf-8")
+
+    checks = run_doctor(
+        make_settings(tmp_path),
+        config,
+        client_factory=factory_for(FakeClient()),
+    )
+
+    assert by_name(checks)["config"].status == "ok"
+    assert str(config) in by_name(checks)["config"].message
 
 
 def test_initialized_database_passes_write_and_recovery_checks(tmp_path: Path) -> None:
@@ -113,6 +129,59 @@ def test_pending_session_is_reported(tmp_path: Path, db_path: Path, session_fact
 
     assert results["recovery"].status == "warn"
     assert "will be recovered" in results["recovery"].message
+
+
+def test_open_session_of_a_running_collector_is_normal(
+    tmp_path: Path, db_path: Path, session_factory
+) -> None:
+    with session_factory() as session:
+        TrackRepository(session).save_session(
+            OpenPlaySession(
+                id="session-1",
+                metadata=TrackMetadata(title="Song", artists=("A",), path="D:/Music/song.flac"),
+                started_at=datetime(2026, 1, 1, 12, 0, 0),
+                start_position=0.0,
+                listened_seconds=30.0,
+                last_position=30.0,
+                last_seen=datetime(2026, 1, 1, 12, 0, 30),
+            )
+        )
+        session.commit()
+    write_heartbeat(
+        db_path.with_name("test.db.heartbeat"),
+        state=RUNNING,
+        started_at=datetime.now(UTC),
+        version="0.3.0",
+    )
+
+    settings = Settings(
+        api_root="http://127.0.0.1:1/api",
+        database_url=f"sqlite:///{db_path}",
+        log_file=str(tmp_path / "doctor.log"),
+    )
+    checks = run_doctor(settings, None, client_factory=factory_for(FakeClient()))
+
+    assert by_name(checks)["recovery"].status == "ok"
+    assert "running collector" in by_name(checks)["recovery"].message
+
+
+def test_legacy_schema_is_a_failure(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy.db"
+    engine = create_db_engine(f"sqlite:///{db_path}")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE musicitem (id VARCHAR PRIMARY KEY, title VARCHAR)")
+    engine.dispose()
+
+    settings = Settings(
+        api_root="http://127.0.0.1:1/api",
+        database_url=f"sqlite:///{db_path}",
+        log_file=str(tmp_path / "doctor.log"),
+    )
+    checks = run_doctor(settings, None, client_factory=factory_for(FakeClient()))
+
+    assert by_name(checks)["database"].status == "fail"
+    assert "migrate-legacy" in by_name(checks)["database"].message
+    assert has_failures(checks)
 
 
 def test_authentication_failure_is_explicit(tmp_path: Path) -> None:

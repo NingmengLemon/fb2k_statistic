@@ -124,6 +124,7 @@ def test_segment_is_persisted_with_foreign_key(session_factory: sessionmaker[Ses
             end_reason="pause",
         )
         row = repository.add_segment(track, segment)
+        assert row is not None
         session.commit()
 
         stored = session.scalar(select(PlaySegment))
@@ -206,6 +207,74 @@ def test_finished_segment_removes_the_journal_row(
 
         assert session.scalar(select(func.count()).select_from(PlaySession)) == 0
         assert session.scalar(select(func.count()).select_from(PlaySegment)) == 1
+
+
+def test_finished_segment_uses_the_session_id(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        repository = TrackRepository(session)
+        journal = repository.save_session(make_open_session())
+        session.commit()
+        track = session.get(Track, journal.track_id)
+        assert track is not None
+        segment = CompletedSegment(
+            metadata=make_metadata(),
+            started_at=datetime(2026, 1, 1, 12, 0, 0),
+            listened_seconds=30.0,
+            start_position=0.0,
+            end_position=30.0,
+            end_reason="switch",
+            session_id=journal.id,
+        )
+
+        added = repository.add_segment(track, segment)
+        session.commit()
+
+        assert added is not None
+        assert added.id == journal.id
+
+
+def test_duplicate_segment_id_is_ignored(session_factory: sessionmaker[Session]) -> None:
+    with session_factory() as session:
+        repository = TrackRepository(session)
+        journal = repository.save_session(make_open_session())
+        session.commit()
+        track = session.get(Track, journal.track_id)
+        assert track is not None
+        segment = CompletedSegment(
+            metadata=make_metadata(),
+            started_at=datetime(2026, 1, 1, 12, 0, 0),
+            listened_seconds=30.0,
+            start_position=0.0,
+            end_position=30.0,
+            end_reason="switch",
+            session_id=journal.id,
+        )
+
+        assert repository.add_segment(track, segment) is not None
+        session.commit()
+        assert repository.add_segment(track, segment) is None
+        session.commit()
+
+        assert session.scalar(select(func.count()).select_from(PlaySegment)) == 1
+
+
+def test_refresh_session_does_not_recreate_a_missing_row(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        repository = TrackRepository(session)
+        repository.save_session(make_open_session())
+        session.commit()
+        repository.close_session("session-1")
+        session.commit()
+
+        refreshed = repository.refresh_session(make_open_session(listened_seconds=60.0))
+        session.commit()
+
+        assert refreshed is False
+        assert session.scalar(select(func.count()).select_from(PlaySession)) == 0
 
 
 def test_close_session_is_idempotent(session_factory: sessionmaker[Session]) -> None:

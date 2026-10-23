@@ -12,6 +12,7 @@ from pathlib import Path
 _FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
 _DATEFMT = "%Y-%m-%d %H:%M:%S"
 _ERROR_LEVELS = frozenset({"ERROR", "CRITICAL"})
+_WARNING_LEVEL = "WARNING"
 _LINE_PATTERN = re.compile(
     r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} (DEBUG|INFO|WARNING|ERROR|CRITICAL)\s+.*$"
 )
@@ -59,10 +60,12 @@ def configure_logging(
 
 
 def read_last_error(log_file: Path | None, *, tail_bytes: int = 262_144) -> str | None:
-    """Return the last ERROR or CRITICAL line in the current log file.
+    """Return the last ERROR or CRITICAL line, falling back to WARNING.
 
-    Only the tail is read so that a large log does not end up in memory. A
-    rotated ``.1`` file is not consulted: it is older than the current one.
+    Most collector failures (unreachable beefweb, failed persist attempt) are
+    logged at WARNING, so an errors-only scan would report "none" during a
+    complete outage. Only the tail is read; a rotated ``.1`` file is older than
+    the current one and is not consulted.
     """
     if log_file is None:
         return None
@@ -80,9 +83,15 @@ def read_last_error(log_file: Path | None, *, tail_bytes: int = 262_144) -> str 
         if not separator:
             return None
 
-    last: str | None = None
+    last_error: str | None = None
+    last_warning: str | None = None
     for line in text.splitlines():
         match = _LINE_PATTERN.match(line)
-        if match and match.group(1) in _ERROR_LEVELS:
-            last = line.strip()[:_MAX_ERROR_LENGTH]
-    return last
+        if match is None:
+            continue
+        level = match.group(1)
+        if level in _ERROR_LEVELS:
+            last_error = line.strip()[:_MAX_ERROR_LENGTH]
+        elif level == _WARNING_LEVEL:
+            last_warning = line.strip()[:_MAX_ERROR_LENGTH]
+    return last_error or last_warning

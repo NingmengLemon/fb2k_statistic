@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -42,6 +44,7 @@ def test_missing_database_and_heartbeat(tmp_path: Path) -> None:
     assert report.errors == []
     rendered = render_status(report)
     assert "collector: not running" in rendered
+    assert "config: built-in defaults" in rendered
     assert "database does not exist yet" in rendered
 
 
@@ -94,6 +97,26 @@ def test_stopped_heartbeat_is_reported(tmp_path: Path) -> None:
     assert report.collector.state == "stopped"
 
 
+def test_dead_process_with_a_fresh_heartbeat_is_stale(tmp_path: Path) -> None:
+    process = subprocess.Popen([sys.executable, "-c", "pass"])
+    pid = process.pid
+    process.wait()
+    db_path = tmp_path / "status.db"
+    write_heartbeat(
+        db_path.with_name("status.db.heartbeat"),
+        state=RUNNING,
+        started_at=NOW - timedelta(minutes=5),
+        version="0.3.0",
+        now=NOW,
+        pid=pid,
+    )
+
+    report = collect_status(make_settings(db_path), None, now=NOW)
+
+    assert report.collector.process_alive is False
+    assert report.collector.state == "stale"
+
+
 def test_database_summary_uses_the_local_day_boundary(db_path: Path, session_factory) -> None:
     midnight = local_midnight_utc(NOW)
     with session_factory() as session:
@@ -143,7 +166,7 @@ def test_database_summary_uses_the_local_day_boundary(db_path: Path, session_fac
     assert report.database.last_segment.artists == ["A", "B"]
 
 
-def test_open_session_is_reported(db_path: Path, session_factory) -> None:
+def test_interrupted_session_is_reported(db_path: Path, session_factory) -> None:
     with session_factory() as session:
         TrackRepository(session).save_session(
             OpenPlaySession(
@@ -162,22 +185,50 @@ def test_open_session_is_reported(db_path: Path, session_factory) -> None:
 
     assert len(report.database.open_sessions) == 1
     assert report.database.open_sessions[0].title == "Song"
+    assert "interrupted: A - Song" in render_status(report)
+
+
+def test_running_collector_session_is_current(db_path: Path, session_factory) -> None:
+    with session_factory() as session:
+        TrackRepository(session).save_session(
+            OpenPlaySession(
+                id="session-1",
+                metadata=TrackMetadata(title="Song", artists=("A",), path="D:/Music/song.flac"),
+                started_at=NOW.replace(tzinfo=None) - timedelta(minutes=1),
+                start_position=0.0,
+                listened_seconds=60.0,
+                last_position=60.0,
+                last_seen=NOW.replace(tzinfo=None),
+            )
+        )
+        session.commit()
+    write_heartbeat(
+        db_path.with_name("test.db.heartbeat"),
+        state=RUNNING,
+        started_at=NOW - timedelta(minutes=5),
+        version="0.3.0",
+        now=NOW,
+    )
+
+    report = collect_status(make_settings(db_path), None, now=NOW)
+
+    assert report.collector.state == "running"
     assert "current: A - Song" in render_status(report)
 
 
-def test_pending_stop_and_last_error_are_reported(tmp_path: Path, db_path: Path) -> None:
+def test_pending_stop_and_last_problem_are_reported(tmp_path: Path, db_path: Path) -> None:
     db_path.with_name("test.db.stop").touch()
     log_file = tmp_path / "status.log"
     log_file.write_text(
-        "2026-10-23 20:00:00 ERROR   fb2k_statistic.collector: stream failed\n",
+        "2026-10-23 20:00:00 WARNING fb2k_statistic.collector: stream failed\n",
         encoding="utf-8",
     )
 
     report = collect_status(make_settings(db_path, log_file=str(log_file)), None, now=NOW)
 
     assert report.pending_stop is True
-    assert report.last_error is not None
-    assert "stream failed" in report.last_error
+    assert report.last_problem is not None
+    assert "stream failed" in report.last_problem
 
 
 def test_older_schema_is_reported_as_an_error(db_path: Path) -> None:
@@ -192,3 +243,16 @@ def test_older_schema_is_reported_as_an_error(db_path: Path) -> None:
     assert report.database.schema_version == 1
     assert report.errors
     assert "db upgrade" in report.errors[0]
+
+
+def test_legacy_schema_is_reported_as_legacy(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy.db"
+    engine = create_db_engine(f"sqlite:///{db_path}")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE musicitem (id VARCHAR PRIMARY KEY, title VARCHAR)")
+    engine.dispose()
+
+    report = collect_status(make_settings(db_path), None, now=NOW)
+
+    assert report.errors
+    assert "migrate-legacy" in report.errors[0]

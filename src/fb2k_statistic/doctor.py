@@ -1,13 +1,15 @@
 """Environment checks that explain why the collector would not work.
 
-The command is read-only with one exception: it opens the configured log file
-for append to prove that logging will succeed.
+The command only writes two things: it opens the configured log file for append
+to prove that logging will succeed, and it takes a short ``BEGIN IMMEDIATE``
+lock to prove that the database is writable.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import platform
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
@@ -22,10 +24,17 @@ from fb2k_statistic.beefweb import BeefwebClient
 from fb2k_statistic.collector.service import COLUMNS
 from fb2k_statistic.config import Settings
 from fb2k_statistic.db.engine import create_db_engine, create_session_factory, sqlite_path_from_url
-from fb2k_statistic.db.migrations import SCHEMA_VERSION, current_schema_version
+from fb2k_statistic.db.migrations import (
+    SCHEMA_VERSION,
+    current_schema_version,
+    legacy_schema_present,
+)
 from fb2k_statistic.db.models import PlaySession
 from fb2k_statistic.errors import BeefwebAuthError
+from fb2k_statistic.heartbeat import RUNNING
 from fb2k_statistic.models import PlayerState
+from fb2k_statistic.status import collector_status
+from fb2k_statistic.utils.urls import redact_url
 
 CheckStatus = Literal["ok", "warn", "fail"]
 
@@ -62,7 +71,7 @@ def run_doctor(
     ]
     checks.extend(_check_database(settings, config_path))
     checks.append(asyncio.run(_check_beefweb(settings, client_factory)))
-    checks.append(_check_runtime())
+    checks.append(_check_version())
     return checks
 
 
@@ -75,16 +84,21 @@ def render_checks(checks: Sequence[Check]) -> str:
 
 
 def _check_config(settings: Settings, config_path: Path | None) -> Check:
-    source = str(config_path) if config_path is not None else "built-in defaults"
-    return Check("config", "ok", f"{source}; api_root={settings.api_root}")
+    if config_path is None:
+        return Check("config", "warn", "no config.json found; using built-in defaults")
+    try:
+        payload = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return Check("config", "fail", f"cannot read {config_path}: {exc}")
+    if not isinstance(payload, dict):
+        return Check("config", "fail", f"{config_path} must contain a JSON object")
+    return Check("config", "ok", f"{config_path}; api_root={redact_url(settings.api_root)}")
 
 
 def _check_logging(settings: Settings, config_path: Path | None) -> Check:
     log_file = settings.resolve_log_file(config_path)
     if log_file is None:
-        return Check(
-            "logging", "warn", "log_file is not set; errors are only visible on the console"
-        )
+        return Check("logging", "warn", "log_file is not set; failures are not persisted to disk")
     try:
         log_file.parent.mkdir(parents=True, exist_ok=True)
         with log_file.open("a", encoding="utf-8"):
@@ -115,8 +129,16 @@ def _check_database(settings: Settings, config_path: Path | None) -> list[Check]
 
     try:
         version = current_schema_version(engine)
-        location = str(path) if path is not None else url
+        location = str(path) if path is not None else redact_url(url)
         if version == 0:
+            if legacy_schema_present(engine):
+                return [
+                    Check(
+                        "database",
+                        "fail",
+                        f"{location} uses the legacy schema; run `fb2k-statistic migrate-legacy`",
+                    )
+                ]
             return [
                 Check(
                     "database",
@@ -143,12 +165,15 @@ def _check_database(settings: Settings, config_path: Path | None) -> list[Check]
 
         checks = [Check("database", "ok", f"schema {version} at {location}")]
         error = _probe_write(engine)
-        checks.append(
-            Check("database write", "ok", "write transaction acquired")
-            if error is None
-            else Check("database write", "fail", error)
-        )
-        checks.append(_check_journal(engine))
+        if error is None:
+            checks.append(Check("database write", "ok", "write transaction acquired"))
+        elif "locked" in error.lower() or "busy" in error.lower():
+            checks.append(
+                Check("database write", "warn", "database is busy; write probe inconclusive")
+            )
+        else:
+            checks.append(Check("database write", "fail", error))
+        checks.append(_check_journal(engine, settings, url))
         return checks
     finally:
         engine.dispose()
@@ -165,17 +190,19 @@ def _probe_write(engine: Engine) -> str | None:
     return None
 
 
-def _check_journal(engine: Engine) -> Check:
+def _check_journal(engine: Engine, settings: Settings, database_url: str) -> Check:
     try:
         with create_session_factory(engine)() as session:
             pending = int(session.scalar(select(func.count()).select_from(PlaySession)) or 0)
     except SQLAlchemyError as exc:
         return Check("recovery", "warn", f"cannot read the session journal: {exc}")
-    if pending:
-        return Check(
-            "recovery", "warn", f"{pending} interrupted session(s) will be recovered on next start"
-        )
-    return Check("recovery", "ok", "no interrupted sessions")
+    if not pending:
+        return Check("recovery", "ok", "no interrupted sessions")
+    if collector_status(settings, database_url).state == RUNNING:
+        return Check("recovery", "ok", f"{pending} open session(s) belong to the running collector")
+    return Check(
+        "recovery", "warn", f"{pending} interrupted session(s) will be recovered on next start"
+    )
 
 
 async def _check_beefweb(settings: Settings, client_factory: ClientFactory) -> Check:
@@ -191,19 +218,22 @@ async def _check_beefweb(settings: Settings, client_factory: ClientFactory) -> C
         return Check(
             "beefweb",
             "fail",
-            f"authentication failed at {settings.api_root}; check username and password",
+            f"authentication failed at {redact_url(settings.api_root)}; "
+            "check username and password",
         )
     except Exception as exc:
-        return Check("beefweb", "fail", f"cannot reach {settings.api_root}: {exc}")
+        return Check("beefweb", "fail", f"cannot reach {redact_url(settings.api_root)}: {exc}")
     finally:
         with contextlib.suppress(Exception):
             await client.close()
     return Check(
-        "beefweb", "ok", f"{settings.api_root} reachable, playback state {player.playback_state}"
+        "beefweb",
+        "ok",
+        f"{redact_url(settings.api_root)} reachable, playback state {player.playback_state}",
     )
 
 
-def _check_runtime() -> Check:
+def _check_version() -> Check:
     return Check(
-        "package", "ok", f"fb2k-statistic {__version__} on Python {platform.python_version()}"
+        "version", "ok", f"fb2k-statistic {__version__} on Python {platform.python_version()}"
     )

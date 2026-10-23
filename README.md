@@ -43,7 +43,7 @@ Copy-Item config.example.json config.json
 | `preserved_artists` | `["Leo/need"]` | 名字里含分隔符、不应被拆开的艺人 |
 | `artist_join` | `"|"` | 数据库中多艺人的连接符 |
 | `record_threshold` | `0.0` | 小于该秒数的片段不写库 |
-| `checkpoint_interval` | `30.0` | 会话日志的刷新间隔，决定强杀时最多丢多少秒 |
+| `checkpoint_interval` | `30.0` | 会话日志的刷新间隔，决定进程被杀或断电时最多丢多少秒 |
 | `heartbeat_interval` | `30.0` | 心跳文件刷新间隔，`status` 据此判断进程是否在跑 |
 | `retry_interval` / `max_retry_interval` | `2.0` / `60.0` | 重连退避 |
 | `request_timeout` | `10.0` | 单次请求超时 |
@@ -64,7 +64,7 @@ uv run fb2k-statistic run
 
 ```powershell
 uv run fb2k-statistic inspect                    # 打印当前曲目与解析结果，不写库
-uv run fb2k-statistic status                     # 运行状态、今日片段、最近错误
+uv run fb2k-statistic status                     # 运行状态、今日片段、最近错误或警告
 uv run fb2k-statistic status --json              # 同样的内容，供脚本消费
 uv run fb2k-statistic doctor                     # 检查配置、日志、数据库与 beefweb
 uv run fb2k-statistic doctor --json
@@ -75,7 +75,7 @@ uv run fb2k-statistic db version
 uv run fb2k-statistic run --run-for 30           # 跑 30 秒后退出，用于冒烟测试
 ```
 
-`status` 读取数据库旁的心跳文件，不探测锁，因此可以随时运行而不干扰正在启动的采集器。心跳超过 90 秒未刷新，或心跳里的进程已不存在，都会显示为 `stale`。`doctor` 在有检查失败时以退出码 1 结束。同一时间只允许一个采集器使用同一个数据库，第二个实例会直接报错退出。`stop` 会在数据库旁写一个 `.stop` 文件，采集器最多几秒内检测到并正常收尾。
+`status` 读取数据库旁的心跳文件，不探测锁，因此可以随时运行而不干扰正在启动的采集器。心跳超过 90 秒未刷新，或心跳里的进程已不存在，都会显示为 `stale`。它会打印生效的配置文件路径，没有找到配置文件时显示 `built-in defaults`。数据库结构需要升级、属于旧版结构或无法读取时，`status` 以退出码 1 结束。`doctor` 在有检查失败时以退出码 1 结束。同一时间只允许一个采集器使用同一个数据库，第二个实例会直接报错退出。`stop` 会在数据库旁写一个 `.stop` 文件，采集器最多几秒内检测到并正常收尾。
 
 ## 开机自启
 
@@ -104,13 +104,13 @@ play_sessions(id, track_id, started_at, start_position, listened_seconds,
 - `kind=metadata` 是标题与艺人集合的规范化 JSON，用于流媒体与未知路径的回退
 - `kind=legacy` 保存旧库的 `music_id`，只用于追溯，不参与新播放的匹配
 
-`play_sessions` 是进行中片段的会话日志，每条播放记录一行，正常结束时与对应的 `play_segments` 行在同一事务里切换。它不保存历史，只保存当前这一段；服务启动时会把它清零。
+`play_sessions` 是进行中片段的会话日志，每条播放记录一行，正常结束时与对应的 `play_segments` 行在同一事务里切换。它不保存历史，只保存当前这一段；启动时遗留的行会转成 `recovered` 片段。
 
 片段在暂停、切歌、停止、断线、进程退出时结束。暂停会切分成两段，合并会话是下游分析的事，原始观测保持原样。退出前会再请求一次播放器状态，避免终点位置停留在最后一条推送的时刻。
 
 已知路径优先意味着：两首同名同艺人的文件如果路径不同、且第二个路径尚未见过，会通过元数据回退合并到同一条曲目；但一旦某个路径已经绑定到某条曲目，改标签不会把它改判到别的曲目。
 
-pythonw 下 `taskkill` 或断电不会执行收尾，但会话日志会留下最后一段：重启后它被转成 `end_reason=recovered` 的片段，损失不超过 `checkpoint_interval`。正常停止仍建议用 `stop` 命令，这样终点位置会再刷新一次。
+pythonw 下 `taskkill` 或断电不会执行收尾，但会话日志会留下最后一段：重启后它被转成 `end_reason=recovered` 的片段，损失不超过 `checkpoint_interval`。恢复在单实例锁内执行，因此启动时看到的会话行必然来自已经退出的进程；采集器在跑的时候，`status` 会把这一行显示为 `current`，否则显示为 `interrupted`。正常停止仍建议用 `stop` 命令，这样终点位置会再刷新一次。
 
 曲目元数据只在字段非空时更新，删除标签里的专辑不会清空已存专辑。
 
@@ -142,7 +142,7 @@ uv run pytest
 ## 说明
 
 - 时间统一存为 UTC 的无时区 datetime，SQLite 不保留时区信息
-- SQLite 开启 WAL、外键与 5 秒忙等待，便于采集器写入时其他进程只读
+- SQLite 开启 WAL、外键、FULL 同步与 5 秒忙等待，既允许采集器写入时其他进程只读，也让已提交的检查点在断电后仍然存在
 - 锁、停止文件与心跳文件都放在数据库旁边，后缀分别是 `.lock`、`.stop`、`.heartbeat`
 - 本程序只读 beefweb，不修改 foobar2000 的任何配置
 - `config.json`、数据库与 `backups/` 都在 `.gitignore` 内

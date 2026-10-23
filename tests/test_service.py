@@ -6,13 +6,14 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from fb2k_statistic.beefweb import BeefwebClient
 from fb2k_statistic.collector.service import CollectorService, snapshot_from_player
 from fb2k_statistic.config import Settings
 from fb2k_statistic.db.models import PlaySegment, PlaySession, Track
+from fb2k_statistic.db.recovery import recover_open_sessions
 from fb2k_statistic.domain import CompletedSegment, OpenPlaySession, PlaybackSnapshot, TrackMetadata
 from fb2k_statistic.heartbeat import RUNNING, STOPPED, read_heartbeat
 from fb2k_statistic.models import PlayerState
@@ -343,7 +344,7 @@ async def test_checkpoint_failure_is_survivable(
 ) -> None:
     service = make_service(session_factory)
 
-    def boom(_checkpoint: OpenPlaySession) -> None:
+    def boom(_checkpoint: OpenPlaySession, _create: bool) -> None:
         raise RuntimeError("database is locked")
 
     monkeypatch.setattr(service, "_save_session_sync", boom)
@@ -353,6 +354,121 @@ async def test_checkpoint_failure_is_survivable(
 
     with Session(engine) as session:
         assert session.scalar(select(func.count()).select_from(PlaySession)) == 0
+
+
+async def test_failed_checkpoint_is_retried_after_a_short_delay(
+    engine, session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock()
+    service = make_service(session_factory, clock=clock)
+    real_save = service._save_session_sync
+    calls: list[int] = []
+
+    def flaky(checkpoint: OpenPlaySession, create: bool) -> None:
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("database is locked")
+        real_save(checkpoint, create)
+
+    monkeypatch.setattr(service, "_save_session_sync", flaky)
+    service._tracker.handle(make_snapshot(0.0, monotonic=clock.mono, wall_time=clock.wall))
+    await service._sync_session()
+    with Session(engine) as session:
+        assert session.scalar(select(func.count()).select_from(PlaySession)) == 0
+
+    clock.advance(5)
+    await service._sync_session(force=True)
+
+    assert len(calls) == 2
+    with Session(engine) as session:
+        assert session.scalar(select(func.count()).select_from(PlaySession)) == 1
+
+
+async def test_refresh_does_not_resurrect_a_finished_session(
+    engine, session_factory: sessionmaker[Session]
+) -> None:
+    service = make_service(session_factory)
+    service._tracker.handle(make_snapshot(0.0))
+    await service._sync_session()
+    with Session(engine) as session:
+        session.execute(delete(PlaySession))
+        session.commit()
+
+    await service._sync_session(force=True)
+
+    with Session(engine) as session:
+        assert session.scalar(select(func.count()).select_from(PlaySession)) == 0
+
+
+async def test_checkpoint_task_writes_without_snapshots(
+    engine, session_factory: sessionmaker[Session]
+) -> None:
+    clock = Clock()
+    service = make_service(session_factory, clock=clock)
+    service._tracker.handle(make_snapshot(0.0, monotonic=clock.mono, wall_time=clock.wall))
+    await service._sync_session()
+    sleeps = 0
+
+    async def fake_sleep(seconds: float) -> None:
+        nonlocal sleeps
+        sleeps += 1
+        if sleeps > 2:
+            raise asyncio.CancelledError
+        clock.advance(seconds)
+
+    service._sleep = fake_sleep
+    with pytest.raises(asyncio.CancelledError):
+        await service._checkpoint_forever()
+
+    with Session(engine) as session:
+        row = session.scalar(select(PlaySession))
+        assert row is not None
+        assert row.listened_seconds == pytest.approx(60.0)
+
+
+async def test_unclean_stop_is_recovered_on_the_next_start(
+    engine, session_factory: sessionmaker[Session]
+) -> None:
+    clock = Clock()
+    service = make_service(session_factory, clock=clock)
+    service._tracker.handle(make_snapshot(0.0, monotonic=clock.mono, wall_time=clock.wall))
+    await service._sync_session()
+
+    clock.advance(31)
+    service._tracker.handle(make_snapshot(31.0, monotonic=clock.mono, wall_time=clock.wall))
+    await service._sync_session()
+
+    report = recover_open_sessions(session_factory)
+
+    assert report.recovered == 1
+    assert report.listened_seconds == pytest.approx(31.0)
+    with Session(engine) as session:
+        segment = session.scalar(select(PlaySegment))
+        assert segment is not None
+        assert segment.end_reason == "recovered"
+        assert segment.listened_seconds == pytest.approx(31.0)
+
+
+async def test_below_threshold_segment_closes_its_journal_row(
+    engine, session_factory: sessionmaker[Session]
+) -> None:
+    clock = Clock()
+    service = CollectorService(
+        make_settings(record_threshold=5.0),
+        session_factory,
+        BeefwebClient("http://127.0.0.1:1/api"),
+        monotonic_fn=lambda: clock.mono,
+        now_fn=lambda: clock.wall,
+    )
+    service._tracker.handle(make_snapshot(0.0, monotonic=clock.mono, wall_time=clock.wall))
+    await service._sync_session()
+
+    clock.advance(2)
+    await service._persist(service._tracker.flush("pause"))
+
+    with Session(engine) as session:
+        assert session.scalar(select(func.count()).select_from(PlaySession)) == 0
+        assert session.scalar(select(func.count()).select_from(PlaySegment)) == 0
 
 
 async def test_heartbeat_marks_running_then_stopped(

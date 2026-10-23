@@ -29,6 +29,7 @@ from fb2k_statistic.doctor import has_failures, render_checks, run_doctor
 from fb2k_statistic.errors import ConfigError, Fb2kStatisticError
 from fb2k_statistic.logging_setup import configure_logging
 from fb2k_statistic.status import collect_status, render_status
+from fb2k_statistic.utils.urls import redact_url
 
 logger = logging.getLogger(__name__)
 
@@ -121,14 +122,19 @@ def command_run(args: argparse.Namespace, settings: Settings) -> int:
         engine = create_db_engine(database_url)
         upgrade_schema(engine)
         session_factory = create_session_factory(engine)
-        report = recover_open_sessions(session_factory, record_threshold=settings.record_threshold)
-        if report.total:
-            logger.warning(
-                "recovered %d interrupted segment(s) for %.0f seconds; skipped %d",
-                report.recovered,
-                report.listened_seconds,
-                report.skipped,
+        if lock is None:
+            logger.warning("skipping crash recovery: the database is not a lockable SQLite file")
+        else:
+            report = recover_open_sessions(
+                session_factory, record_threshold=settings.record_threshold
             )
+            if report.total:
+                logger.warning(
+                    "recovered %d interrupted segment(s) for %.0f seconds; skipped %d",
+                    report.recovered,
+                    report.listened_seconds,
+                    report.skipped,
+                )
         client = BeefwebClient(
             settings.api_root,
             username=settings.username,
@@ -270,7 +276,7 @@ def command_config(args: argparse.Namespace, settings: Settings) -> int:
     payload = settings.model_dump(mode="json", exclude={"password", "username"})
     payload["username"] = "***" if settings.username else None
     payload["password"] = "***" if settings.password else None
-    payload["resolved_database_url"] = settings.resolve_database_url(args.config)
+    payload["resolved_database_url"] = redact_url(settings.resolve_database_url(args.config))
     resolved_log_file = settings.resolve_log_file(args.config)
     payload["resolved_log_file"] = str(resolved_log_file) if resolved_log_file else None
     print(json.dumps(payload, ensure_ascii=False, indent=2))

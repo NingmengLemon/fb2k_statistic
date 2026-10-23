@@ -60,6 +60,32 @@ def test_read_last_error_returns_none_without_errors(tmp_path: Path) -> None:
     assert read_last_error(log_file) is None
 
 
+def test_read_last_error_falls_back_to_a_warning(tmp_path: Path) -> None:
+    log_file = tmp_path / "app.log"
+    log_file.write_text(
+        "2026-01-01 10:00:00 INFO    fb2k_statistic.a: fine\n"
+        "2026-01-01 10:01:00 WARNING fb2k_statistic.a: stream failed\n",
+        encoding="utf-8",
+    )
+
+    assert read_last_error(log_file) == (
+        "2026-01-01 10:01:00 WARNING fb2k_statistic.a: stream failed"
+    )
+
+
+def test_read_last_error_prefers_errors_over_newer_warnings(tmp_path: Path) -> None:
+    log_file = tmp_path / "app.log"
+    log_file.write_text(
+        "2026-01-01 10:00:00 ERROR   fb2k_statistic.a: migration failed\n"
+        "2026-01-01 10:01:00 WARNING fb2k_statistic.a: retrying\n",
+        encoding="utf-8",
+    )
+
+    assert read_last_error(log_file) == (
+        "2026-01-01 10:00:00 ERROR   fb2k_statistic.a: migration failed"
+    )
+
+
 def test_read_last_error_ignores_missing_files(tmp_path: Path) -> None:
     assert read_last_error(None) is None
     assert read_last_error(tmp_path / "missing.log") is None

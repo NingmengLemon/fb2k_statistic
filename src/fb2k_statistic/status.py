@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from sqlalchemy import Engine, func, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -22,19 +23,26 @@ from fb2k_statistic.db.engine import (
     sqlite_path_from_url,
     stop_path_for_url,
 )
-from fb2k_statistic.db.migrations import SCHEMA_VERSION, current_schema_version
+from fb2k_statistic.db.migrations import (
+    SCHEMA_VERSION,
+    current_schema_version,
+    legacy_schema_present,
+)
 from fb2k_statistic.db.models import PlaySegment, PlaySession, Track
-from fb2k_statistic.heartbeat import heartbeat_age, read_heartbeat
+from fb2k_statistic.heartbeat import RUNNING, STOPPED, heartbeat_age, read_heartbeat
 from fb2k_statistic.logging_setup import read_last_error
 from fb2k_statistic.utils.process import is_process_alive
 from fb2k_statistic.utils.time import local_midnight_utc
+from fb2k_statistic.utils.urls import redact_url
 
 _STALE_FLOOR_SECONDS = 90.0
+
+CollectorState = Literal["running", "stopped", "stale", "not running"]
 
 
 @dataclass(frozen=True, slots=True)
 class CollectorStatus:
-    state: str
+    state: CollectorState
     pid: int | None
     process_alive: bool | None
     started_at: str | None
@@ -86,7 +94,7 @@ class StatusReport:
     collector: CollectorStatus
     database: DatabaseStatus
     pending_stop: bool
-    last_error: str | None
+    last_problem: str | None
     errors: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, object]:
@@ -104,7 +112,7 @@ def collect_status(
     database_url = settings.resolve_database_url(config_path)
     errors: list[str] = []
     database = _collect_database(settings, config_path, database_url, current, errors)
-    collector = _collect_collector(settings, database_url, current)
+    collector = collector_status(settings, database_url, now=current)
 
     stop_path = stop_path_for_url(database_url)
     return StatusReport(
@@ -114,12 +122,22 @@ def collect_status(
         collector=collector,
         database=database,
         pending_stop=bool(stop_path is not None and stop_path.exists()),
-        last_error=read_last_error(settings.resolve_log_file(config_path)),
+        last_problem=read_last_error(settings.resolve_log_file(config_path)),
         errors=errors,
     )
 
 
-def _collect_collector(settings: Settings, database_url: str, now: datetime) -> CollectorStatus:
+def collector_status(
+    settings: Settings, database_url: str, *, now: datetime | None = None
+) -> CollectorStatus:
+    """Describe the collector process behind a heartbeat file.
+
+    Shared by ``status`` and ``doctor`` so both agree on whether an open
+    journal row belongs to a live collector or to a crash.
+    """
+    current = now or datetime.now(UTC)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=UTC)
     heartbeat_path = heartbeat_path_for_url(database_url)
     heartbeat = read_heartbeat(heartbeat_path)
     if heartbeat is None:
@@ -132,11 +150,11 @@ def _collect_collector(settings: Settings, database_url: str, now: datetime) -> 
             heartbeat_path=str(heartbeat_path) if heartbeat_path is not None else None,
         )
 
-    age = heartbeat_age(heartbeat, now=now)
+    age = heartbeat_age(heartbeat, now=current)
     alive = is_process_alive(heartbeat.pid)
     stale_after = max(_STALE_FLOOR_SECONDS, settings.heartbeat_interval * 3)
-    if heartbeat.state == "stopped":
-        state = "stopped"
+    if heartbeat.state == STOPPED:
+        state: CollectorState = "stopped"
     elif age > stale_after or alive is False:
         state = "stale"
     else:
@@ -162,7 +180,7 @@ def _collect_database(
     database_path = sqlite_path_from_url(database_url)
     exists = database_path is None or database_path.exists()
     status = DatabaseStatus(
-        url=database_url,
+        url=redact_url(database_url),
         path=str(database_path) if database_path is not None else None,
         exists=exists,
         schema_version=None,
@@ -183,7 +201,12 @@ def _collect_database(
         if version == SCHEMA_VERSION:
             return _with_summary(status, engine, local_midnight_utc(now), settings.artist_join)
         if version == 0:
-            errors.append("database has no schema; start the collector or run `db upgrade`")
+            if legacy_schema_present(engine):
+                errors.append(
+                    "database contains the legacy schema; run `fb2k-statistic migrate-legacy`"
+                )
+            else:
+                errors.append("database has no schema; start the collector or run `db upgrade`")
         elif version < SCHEMA_VERSION:
             errors.append(
                 f"database schema {version} is older than {SCHEMA_VERSION}; run `db upgrade`"
@@ -293,7 +316,12 @@ def render_status(report: StatusReport) -> str:
     if database.note:
         location += f", {database.note}"
 
-    lines = [heading, f"version: {report.version}", f"database: {location}"]
+    lines = [
+        heading,
+        f"version: {report.version}",
+        f"config: {report.config_path or 'built-in defaults'}",
+        f"database: {location}",
+    ]
     if database.tracks is not None and database.segments is not None:
         lines.append(
             f"library: {database.tracks:,} tracks, {database.segments:,} segments, "
@@ -302,9 +330,11 @@ def render_status(report: StatusReport) -> str:
         lines.append(
             f"today: {database.segments_today:,} segments, {database.listened_hours_today} hours"
         )
+    live = collector.state == RUNNING
     for session in database.open_sessions:
+        label = "current" if live else "interrupted"
         lines.append(
-            f"current: {_activity(session)} "
+            f"{label}: {_activity(session)} "
             f"(since {_local_time(session.started_at)}, {session.listened_seconds:.0f}s)"
         )
     if database.last_segment is not None:
@@ -315,7 +345,7 @@ def render_status(report: StatusReport) -> str:
             f"{last.listened_seconds:.0f}s)"
         )
     lines.append(f"pending stop: {'yes' if report.pending_stop else 'no'}")
-    lines.append(f"last error: {report.last_error or 'none'}")
+    lines.append(f"last problem: {report.last_problem or 'none'}")
     lines.extend(f"warning: {error}" for error in report.errors)
     return "\n".join(lines)
 

@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from uuid import uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from fb2k_statistic.db.models import PlaySegment, PlaySession, Track, TrackIdentity, utcnow
-from fb2k_statistic.domain import CompletedSegment, OpenPlaySession, TrackKey, TrackMetadata
+from fb2k_statistic.domain import (
+    CompletedSegment,
+    OpenPlaySession,
+    SegmentEndReason,
+    TrackKey,
+    TrackMetadata,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +73,9 @@ class TrackRepository:
 
         The track is resolved here rather than only when the segment ends, so
         the journal row already points at a valid track when recovery runs.
+        A track can therefore exist for a segment that ``record_threshold``
+        later drops; storing metadata in the journal would avoid that, at the
+        cost of a schema change.
         """
         track = self.get_or_create(session.metadata)
         row = self._session.get(PlaySession, session.id)
@@ -79,6 +89,20 @@ class TrackRepository:
         row.last_seen = session.last_seen
         return row
 
+    def refresh_session(self, session: OpenPlaySession) -> bool:
+        """Update an existing journal row without ever recreating it.
+
+        Periodic checkpoints take this path. A missing row means the segment is
+        already stored, so the checkpoint must not resurrect it.
+        """
+        row = self._session.get(PlaySession, session.id)
+        if row is None:
+            return False
+        row.listened_seconds = max(0.0, session.listened_seconds)
+        row.last_position = session.last_position
+        row.last_seen = session.last_seen
+        return True
+
     def close_session(self, session_id: str | None) -> None:
         """Drop the journal row once its segment has been handled."""
         if session_id is None:
@@ -89,17 +113,50 @@ class TrackRepository:
 
     def add_segment(
         self, track: Track, segment: CompletedSegment, *, source: str = "collector"
-    ) -> PlaySegment:
+    ) -> PlaySegment | None:
         """Append a finished segment and drop its journal row in one transaction."""
-        self.close_session(segment.session_id)
-        row = PlaySegment(
-            id=uuid4().hex,
-            track_id=track.id,
+        return self.add_finished_segment(
+            track,
+            session_id=segment.session_id,
             started_at=segment.started_at,
             listened_seconds=segment.listened_seconds,
             start_position=segment.start_position,
             end_position=segment.end_position,
             end_reason=segment.end_reason,
+            source=source,
+        )
+
+    def add_finished_segment(
+        self,
+        track: Track,
+        *,
+        session_id: str | None,
+        started_at: datetime,
+        listened_seconds: float,
+        start_position: float | None,
+        end_position: float | None,
+        end_reason: SegmentEndReason,
+        source: str = "collector",
+    ) -> PlaySegment | None:
+        """Store a segment once and close its journal row.
+
+        The session id doubles as the segment id, so a retried persist after a
+        cancellation, or recovering the same session twice, cannot duplicate a
+        segment. Returns ``None`` when the id was already stored.
+        """
+        segment_id = session_id or uuid4().hex
+        existing = self._session.get(PlaySegment, segment_id)
+        self.close_session(session_id)
+        if existing is not None:
+            return None
+        row = PlaySegment(
+            id=segment_id,
+            track_id=track.id,
+            started_at=started_at,
+            listened_seconds=listened_seconds,
+            start_position=start_position,
+            end_position=end_position,
+            end_reason=end_reason,
             source=source,
         )
         self._session.add(row)
