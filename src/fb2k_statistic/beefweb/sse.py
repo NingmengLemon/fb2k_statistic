@@ -7,6 +7,7 @@ chunk boundaries, because aiohttp may split a line across reads.
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 from collections.abc import AsyncIterable, AsyncIterator
 from dataclasses import dataclass
@@ -21,18 +22,24 @@ class SSEEvent:
 
 
 async def iter_sse_events(chunks: AsyncIterable[bytes]) -> AsyncIterator[SSEEvent]:
-    """Turn a byte stream into SSE events."""
+    """Turn a byte stream into SSE events.
+
+    Decoding is incremental: a codepoint may be split across two aiohttp chunks
+    and must not be decoded chunk by chunk.
+    """
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     buffer = ""
     event = SSEEvent()
 
     async for chunk in chunks:
-        buffer += chunk.decode("utf-8", errors="replace")
+        buffer += decoder.decode(chunk)
         while "\n" in buffer:
             line, buffer = buffer.split("\n", 1)
             event, finished = _consume(line.removesuffix("\r"), event)
             if finished is not None:
                 yield finished
 
+    buffer += decoder.decode(b"", final=True)
     if buffer:
         event, finished = _consume(buffer.removesuffix("\r"), event)
         if finished is not None:

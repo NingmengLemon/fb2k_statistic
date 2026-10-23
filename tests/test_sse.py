@@ -56,3 +56,14 @@ async def test_invalid_retry_is_ignored() -> None:
 async def test_trailing_event_without_blank_line() -> None:
     events = await _collect(b"data: tail")
     assert [event.data for event in events] == ["tail"]
+
+
+async def test_multibyte_codepoint_split_across_chunks() -> None:
+    payload = 'data: {"title":"日本"}\n\n'.encode()
+    # split inside the three-byte encoding of the first CJK character
+    split_at = payload.index("日".encode()) + 1
+
+    events = await _collect(payload[:split_at], payload[split_at:])
+
+    assert len(events) == 1
+    assert "日本" in events[0].data

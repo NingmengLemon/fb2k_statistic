@@ -9,13 +9,12 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
-from sqlalchemy import Connection, Engine
+from sqlalchemy import Connection, Engine, inspect
 
 from fb2k_statistic.db.models import Base
+from fb2k_statistic.errors import MigrationError
 
 logger = logging.getLogger(__name__)
-
-SCHEMA_VERSION = 1
 
 
 def _apply_v1(connection: Connection) -> None:
@@ -23,13 +22,27 @@ def _apply_v1(connection: Connection) -> None:
 
 
 MIGRATIONS: tuple[tuple[int, Callable[[Connection], None]], ...] = ((1, _apply_v1),)
+SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 
 def upgrade_schema(engine: Engine) -> int:
     """Bring the database to the latest schema version and return it."""
+    tables = set(inspect(engine).get_table_names())
+    if "schema_version" not in tables and "musicitem" in tables:
+        raise MigrationError(
+            "database contains the legacy schema; run `fb2k-statistic migrate-legacy` instead"
+        )
+    if "schema_version" in tables:
+        current_version = current_schema_version(engine)
+        if current_version > SCHEMA_VERSION:
+            raise MigrationError(
+                f"database schema version {current_version} is newer than supported "
+                f"version {SCHEMA_VERSION}"
+            )
+
     with engine.begin() as connection:
         connection.exec_driver_sql(
-            "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)"
+            "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL PRIMARY KEY)"
         )
         row = connection.exec_driver_sql("SELECT version FROM schema_version").fetchone()
         current = int(row[0]) if row else 0

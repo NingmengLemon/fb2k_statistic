@@ -37,7 +37,7 @@ class TrackMetadata:
 
     @property
     def path_key(self) -> TrackKey | None:
-        if not self.path:
+        if not self.path or "://" in self.path:
             return None
         return TrackKey("path", normalize_path(self.path))
 
@@ -47,11 +47,16 @@ class TrackMetadata:
         return self.path_key or self.metadata_key
 
     def identity_keys(self) -> tuple[TrackKey, ...]:
-        """All identities that should point at the resulting track."""
-        keys = [self.metadata_key]
+        """All identities that should point at the resulting track.
+
+        The path comes first: a known path must win over a colliding metadata
+        key, otherwise a retagged file would be attributed to another track.
+        """
+        keys: list[TrackKey] = []
         path_key = self.path_key
-        if path_key is not None and path_key.value != self.metadata_key.value:
+        if path_key is not None:
             keys.append(path_key)
+        keys.append(self.metadata_key)
         return tuple(keys)
 
 

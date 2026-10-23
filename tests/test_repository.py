@@ -70,6 +70,47 @@ def test_artist_join_is_configurable(session_factory: sessionmaker[Session]) -> 
         assert track.artists == "A|B"
 
 
+def test_known_path_wins_over_conflicting_metadata(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        repository = TrackRepository(session)
+        alpha = repository.get_or_create(
+            make_metadata("Alpha", artists=("A",), path="D:/Music/a.flac")
+        )
+        beta = repository.get_or_create(
+            make_metadata("Beta", artists=("B",), path="D:/Music/b.flac")
+        )
+        session.commit()
+
+        # b.flac is retagged to look like a.flac; its path must still win.
+        resolved = repository.get_or_create(
+            make_metadata("Alpha", artists=("A",), path="D:/Music/b.flac")
+        )
+        session.commit()
+
+        assert resolved.id == beta.id
+        assert resolved.id != alpha.id
+        assert session.scalar(select(func.count()).select_from(Track)) == 2
+
+
+def test_unknown_path_falls_back_to_metadata(session_factory: sessionmaker[Session]) -> None:
+    with session_factory() as session:
+        repository = TrackRepository(session)
+        original = repository.get_or_create(
+            make_metadata("Alpha", artists=("A",), path="D:/Music/a.flac")
+        )
+        session.commit()
+
+        copy = repository.get_or_create(
+            make_metadata("Alpha", artists=("A",), path="D:/Music/copy.flac")
+        )
+        session.commit()
+
+        assert copy.id == original.id
+        assert session.scalar(select(func.count()).select_from(Track)) == 1
+
+
 def test_segment_is_persisted_with_foreign_key(session_factory: sessionmaker[Session]) -> None:
     with session_factory() as session:
         repository = TrackRepository(session)

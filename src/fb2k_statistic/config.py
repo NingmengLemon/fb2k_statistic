@@ -3,12 +3,14 @@
 Settings are loaded from, in increasing priority: ``config.json``, ``.env``,
 environment variables and explicit constructor arguments. Unknown keys in the
 JSON file are rejected so that typos and obsolete options fail loudly instead
-of being silently ignored.
+of being silently ignored. A bare ``Settings()`` does not read ``config.json``;
+callers must pass an explicit path to :func:`load_settings`.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import (
@@ -18,7 +20,7 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
-DEFAULT_CONFIG_FILE = Path("config.json")
+LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 
 class Settings(BaseSettings):
@@ -30,7 +32,8 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="forbid",
         populate_by_name=True,
-        json_file=str(DEFAULT_CONFIG_FILE),
+        hide_input_in_errors=True,
+        json_file=None,
         json_file_encoding="utf-8",
     )
 
@@ -54,7 +57,7 @@ class Settings(BaseSettings):
     max_retry_interval: float = Field(default=60.0, ge=1.0)
     request_timeout: float = Field(default=10.0, gt=0.0)
     record_threshold: float = Field(default=0.0, ge=0.0)
-    log_level: str = "INFO"
+    log_level: LogLevel = "INFO"
     log_file: str | None = None
     log_max_bytes: int = Field(default=5_000_000, ge=0)
     log_backup_count: int = Field(default=3, ge=0)
@@ -74,6 +77,13 @@ class Settings(BaseSettings):
         if not cleaned:
             raise ValueError("artist_delimiters must contain at least one delimiter")
         return cleaned
+
+    @field_validator("artist_join")
+    @classmethod
+    def _require_artist_join(cls, value: str) -> str:
+        if not value:
+            raise ValueError("artist_join must not be empty")
+        return value
 
     @classmethod
     def settings_customise_sources(

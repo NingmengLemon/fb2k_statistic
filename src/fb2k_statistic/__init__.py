@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from importlib.metadata import PackageNotFoundError, version
+
 __all__ = ["__version__"]
 
-__version__ = "0.2.0"
+try:
+    __version__ = version("fb2k-statistic")
+except PackageNotFoundError:  # pragma: no cover - only when running from a source tree
+    __version__ = "0.2.0"

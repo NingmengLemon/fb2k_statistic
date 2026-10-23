@@ -4,17 +4,17 @@
 
 ## 特性
 
-- 以文件路径为主键识别曲目，改标签不会把历史拆散，路径失效时回退到元数据
+- 以文件路径为首选标识，已知路径优先，路径缺失时回退到元数据，改标签不会把历史拆散
 - 每段记录开始时间、收听秒数、起止位置与结束原因
-- 断线自动重连，指数退避，收到 SIGINT / SIGTERM 时先落盘再退出
-- 旧版 `fb2k_statistic` 数据库可迁移，旧 ID 保留为别名
-- 配置严格校验，未知键直接报错，密码不会出现在日志里
+- 断线自动重连，指数退避；控制台 Ctrl+C 或 `stop` 命令会先落盘再退出
+- 旧版 `fb2k_statistic` 数据库可迁移，旧 ID 保留为可追溯的标识
+- 配置严格校验，未知键直接报错，凭据不会出现在日志与 `config show` 中
 
 ## 要求
 
 - Python 3.12 及以上
 - [uv](https://docs.astral.sh/uv/)
-- foobar2000 与 beefweb 插件（默认监听 `127.0.0.1:8880`）
+- foobar2000 与 beefweb 插件（beefweb 默认监听 `127.0.0.1:8880`）
 
 ## 安装
 
@@ -41,12 +41,12 @@ Copy-Item config.example.json config.json
 | `record_threshold` | `0.0` | 小于该秒数的片段不写库 |
 | `retry_interval` / `max_retry_interval` | `2.0` / `60.0` | 重连退避 |
 | `request_timeout` | `10.0` | 单次请求超时 |
-| `log_level` / `log_file` | `INFO` / 空 | 日志设置，相对路径按配置文件目录解析 |
+| `log_level` / `log_file` | `INFO` / 空（示例为 `fb2kstat.log`） | 日志设置，相对路径按配置文件目录解析 |
 | `log_max_bytes` / `log_backup_count` | `5000000` / `3` | 日志按大小轮转 |
 
-优先级从高到低：命令行参数、环境变量（`FB2K_` 前缀）、`.env`、`config.json`。例如 `FB2K_LOG_LEVEL=DEBUG` 可以临时打开调试日志。
+优先级从高到低：命令行参数、环境变量（`FB2K_` 前缀）、`.env`、`config.json`。例如 `FB2K_LOG_LEVEL=DEBUG` 可以临时打开调试日志。`.env` 只放 `FB2K_` 开头的变量，未知键会直接报错，不要与其它项目共用。
 
-旧版的 `fb2k_artist_delimiters` 与 `database_artist_delimiter` 仍被接受，`columns_as_id` 与 `record_threshold` 不再被静默忽略：前者已废弃，后者现在真的生效。
+旧版的 `fb2k_artist_delimiters` 与 `database_artist_delimiter` 仍被接受。`columns_as_id` 必须从旧配置里删掉，它不再有含义；`record_threshold` 现在会真正过滤过短的片段。
 
 ## 使用
 
@@ -58,11 +58,14 @@ uv run fb2k-statistic run
 
 ```powershell
 uv run fb2k-statistic inspect                    # 打印当前曲目与解析结果，不写库
-uv run fb2k-statistic config show                # 打印生效配置，密码打码
+uv run fb2k-statistic config show                # 打印生效配置，凭据打码
+uv run fb2k-statistic stop                       # 通知正在运行的采集器落盘退出
 uv run fb2k-statistic db upgrade                 # 应用结构迁移
 uv run fb2k-statistic db version
 uv run fb2k-statistic run --run-for 30           # 跑 30 秒后退出，用于冒烟测试
 ```
+
+同一时间只允许一个采集器使用同一个数据库，第二个实例会直接报错退出。`stop` 会在数据库旁写一个 `.stop` 文件，采集器最多几秒内检测到并正常收尾。
 
 ## 开机自启
 
@@ -74,7 +77,7 @@ uv run fb2k-statistic run --run-for 30           # 跑 30 秒后退出，用于�
 .\start.cmd --run-for 15
 ```
 
-日志写到 `fb2kstat.log`，默认按 5 MB 轮转、保留 3 份。虚拟环境不存在时脚本不会挂住窗口，而是把错误写进 `startup-error.log` 并退出。
+日志写到 `fb2kstat.log`，默认按 5 MB 轮转、保留 3 份。虚拟环境或 `config.json` 不存在时，脚本会把原因写进 `startup-error.log` 并退出，不会挂住窗口。pythonw 没有控制台，配置错误也会由启动阶段的日志兜底写进同一份日志。
 
 ## 数据模型
 
@@ -85,11 +88,15 @@ play_segments(track_id, started_at, listened_seconds, start_position,
               end_position, end_reason, source, created_at)
 ```
 
-- `kind=path` 是首选标识，值经过反斜杠折叠、大小写归一
-- `kind=metadata` 是标题与艺人集合的规范化 JSON，用于流媒体与无路径场景
-- `kind=legacy` 保存旧库的 `music_id`，便于追溯与增量导入
+- `kind=path` 是首选标识，值经过反斜杠折叠、大小写归一；已知路径永远不会被冲突的元数据顶掉
+- `kind=metadata` 是标题与艺人集合的规范化 JSON，用于流媒体与未知路径的回退
+- `kind=legacy` 保存旧库的 `music_id`，只用于追溯，不参与新播放的匹配
 
 片段在暂停、切歌、停止、断线、进程退出时结束。暂停会切分成两段，合并会话是下游分析的事，原始观测保持原样。退出前会再请求一次播放器状态，避免终点位置停留在最后一条推送的时刻。
+
+已知路径优先意味着：两首同名同艺人的文件如果路径不同、且第二个路径尚未见过，会通过元数据回退合并到同一条曲目；但一旦某个路径已经绑定到某条曲目，改标签不会把它改判到别的曲目。pythonw 下 `taskkill` 属于强制终止，不会执行收尾，未落盘的那一段会丢失；正常停止请用 `stop` 命令。
+
+曲目元数据只在字段非空时更新，删除标签里的专辑不会清空已存专辑。
 
 ## 从旧版迁移
 
@@ -97,11 +104,11 @@ play_segments(track_id, started_at, listened_seconds, start_position,
 
 ```powershell
 uv run fb2k-statistic migrate-legacy `
-  --source fb2k_playback_statistic.db `
+  --source fb2k_playback_statistic.legacy-20261023.db `
   --report migration-report.json
 ```
 
-目标库已有数据时会拒绝执行，确认要覆盖时加 `--force`。迁移结束会校验条目数、片段数、总时长与首尾时间，任何一项对不上都会报错退出。
+目标库已有数据时会拒绝执行，确认要覆盖时加 `--force`。迁移在一个事务里完成，提交前会逐条核对片段 ID、曲目映射、时间戳、收听秒数与首尾时间，任何一项对不上都会回滚并报错退出。
 
 旧版的 `musicitem.duration` 实际是首次收听的时长而不是曲目长度，迁移不会沿用；曲目长度在下一次播放该曲目时由 beefweb 补齐。
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from unittest.mock import AsyncMock
 
@@ -136,7 +137,13 @@ async def test_shutdown_refreshes_position_before_flushing(
 ) -> None:
     client = AsyncMock(spec=BeefwebClient)
     client.get_player.return_value = make_player(COLUMNS, position=130.0)
-    service = CollectorService(make_settings(), session_factory, client)
+    service = CollectorService(
+        make_settings(),
+        session_factory,
+        client,
+        monotonic_fn=lambda: 0.0,
+        now_fn=lambda: datetime(2026, 1, 1),
+    )
     service._tracker.handle(make_snapshot(10.0))
 
     await service._shutdown()
@@ -147,6 +154,66 @@ async def test_shutdown_refreshes_position_before_flushing(
         assert stored is not None
         assert stored.start_position == 10.0
         assert stored.end_position == 130.0
+        assert stored.listened_seconds == pytest.approx(0.0)
+
+
+async def test_persist_retries_and_keeps_pending(
+    engine, session_factory: sessionmaker[Session], monkeypatch
+) -> None:
+    async def no_sleep(_seconds: float) -> None:
+        return None
+
+    service = CollectorService(
+        make_settings(),
+        session_factory,
+        BeefwebClient("http://127.0.0.1:1/api"),
+        sleep_fn=no_sleep,
+    )
+    real_persist = service._persist_sync
+    calls: list[int] = []
+
+    def flaky(segments: list[CompletedSegment]) -> int:
+        calls.append(len(segments))
+        if len(calls) == 1:
+            raise RuntimeError("database is locked")
+        return real_persist(segments)
+
+    monkeypatch.setattr(service, "_persist_sync", flaky)
+    segment = CompletedSegment(
+        metadata=TrackMetadata(title="Song", artists=("A",), path="D:/Music/song.flac"),
+        started_at=datetime(2026, 1, 1, 12, 0, 0),
+        listened_seconds=30.0,
+        start_position=0.0,
+        end_position=30.0,
+        end_reason="pause",
+    )
+
+    await service._persist([segment])
+
+    assert len(calls) == 2
+    assert service._pending == []
+    with Session(engine) as session:
+        assert session.scalar(select(func.count()).select_from(PlaySegment)) == 1
+
+
+async def test_stop_file_triggers_stop(tmp_path, session_factory: sessionmaker[Session]) -> None:
+    stop_file = tmp_path / "db.stop"
+    service = CollectorService(
+        make_settings(),
+        session_factory,
+        BeefwebClient("http://127.0.0.1:1/api"),
+        stop_file=stop_file,
+        stop_poll_interval=0.01,
+    )
+    stop = asyncio.Event()
+    watcher = asyncio.create_task(service._watch_stop_file(stop))
+
+    await asyncio.sleep(0.02)
+    stop_file.touch()
+    await asyncio.wait_for(stop.wait(), timeout=1)
+    await watcher
+
+    assert not stop_file.exists()
 
 
 def make_snapshot(position: float) -> PlaybackSnapshot:

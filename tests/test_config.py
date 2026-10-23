@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from fb2k_statistic.config import load_settings
+from fb2k_statistic.config import Settings, load_settings
 
 
 def write_config(tmp_path: Path, data: dict[str, object]) -> Path:
@@ -96,3 +96,28 @@ def test_empty_delimiters_are_rejected(tmp_path: Path) -> None:
     path = write_config(tmp_path, {"artist_delimiters": []})
     with pytest.raises(ValidationError):
         load_settings(path)
+
+
+def test_invalid_log_level_is_rejected(tmp_path: Path) -> None:
+    path = write_config(tmp_path, {"log_level": "BOGUS"})
+    with pytest.raises(ValidationError):
+        load_settings(path)
+
+
+def test_bare_settings_do_not_read_ambient_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "config.json").write_text(
+        json.dumps({"api_root": "http://ambient/api"}), encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)
+
+    assert Settings().api_root == "http://127.0.0.1:8880/api"
+
+
+def test_example_config_is_usable() -> None:
+    path = Path(__file__).parents[1] / "config.example.json"
+    settings = load_settings(path)
+
+    assert settings.preserved_artists == ["Leo/need"]
+    assert settings.log_file == "fb2kstat.log"

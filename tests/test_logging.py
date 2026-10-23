@@ -34,3 +34,5 @@ def test_rotation_keeps_backups(tmp_path: Path) -> None:
 
     assert log_file.exists()
     assert (tmp_path / "app.log.1").exists()
+    assert (tmp_path / "app.log.2").exists()
+    assert not (tmp_path / "app.log.3").exists()

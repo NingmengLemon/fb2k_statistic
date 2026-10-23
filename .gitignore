@@ -188,3 +188,4 @@ fb2kstat.lock
 /fb2kstat.log
 /startup-error.log
 !/start.cmd
+*.db.stop

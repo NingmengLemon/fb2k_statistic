@@ -31,11 +31,19 @@ class TrackRepository:
         return identity.track if identity is not None else None
 
     def get_or_create(self, metadata: TrackMetadata) -> Track:
+        """Resolve a track by path first, then by metadata.
+
+        A path that is already known always wins. If the path is unknown, a
+        matching metadata key is accepted as a fallback: this consolidates
+        copies of the same track while never moving a known file to another
+        track because its tags collided.
+        """
         keys = metadata.identity_keys()
-        track = next(
-            (found for key in keys if (found := self.find_by_identity(key)) is not None),
-            None,
-        )
+        path_key = metadata.path_key
+        track = self.find_by_identity(path_key) if path_key is not None else None
+        if track is None:
+            track = self.find_by_identity(metadata.metadata_key)
+
         if track is None:
             track = Track(
                 id=uuid4().hex,

@@ -17,3 +17,7 @@ class BeefwebError(Fb2kStatisticError):
 
 class MigrationError(Fb2kStatisticError):
     """Legacy data could not be migrated or failed verification."""
+
+
+class LockError(Fb2kStatisticError):
+    """Another collector instance already owns the database."""
