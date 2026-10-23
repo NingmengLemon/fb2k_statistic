@@ -9,6 +9,7 @@ import logging
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Protocol
 
 from pydantic import ValidationError
 
@@ -22,11 +23,12 @@ from fb2k_statistic.db.engine import (
     stop_path_for_url,
 )
 from fb2k_statistic.db.locking import acquire_database_lock
+from fb2k_statistic.db.maintenance import find_conflicts, merge_tracks, relocate_paths
 from fb2k_statistic.db.migrate_legacy import migrate_legacy
 from fb2k_statistic.db.migrations import current_schema_version, upgrade_schema
 from fb2k_statistic.db.recovery import recover_open_sessions
 from fb2k_statistic.doctor import has_failures, render_checks, run_doctor
-from fb2k_statistic.errors import ConfigError, Fb2kStatisticError
+from fb2k_statistic.errors import ConfigError, Fb2kStatisticError, MaintenanceError
 from fb2k_statistic.logging_setup import configure_logging
 from fb2k_statistic.status import collect_status, render_status
 from fb2k_statistic.utils.urls import redact_url
@@ -66,6 +68,8 @@ def dispatch(args: argparse.Namespace) -> int:
             return command_status(args, settings)
         case "doctor":
             return command_doctor(args, settings)
+        case "identity":
+            return command_identity(args, settings)
         case "migrate-legacy":
             return command_migrate(args, settings)
         case "db":
@@ -195,6 +199,81 @@ def command_doctor(args: argparse.Namespace, settings: Settings) -> int:
     return 1 if failed else 0
 
 
+def command_identity(args: argparse.Namespace, settings: Settings) -> int:
+    database_url = settings.resolve_database_url(args.config)
+    match args.identity_action:
+        case "conflicts":
+            engine = create_db_engine(database_url)
+            try:
+                if current_schema_version(engine) == 0:
+                    raise MaintenanceError(
+                        "database is not initialized; run `db upgrade` or start the collector"
+                    )
+                report = find_conflicts(
+                    create_session_factory(engine), artist_join=settings.artist_join
+                )
+            finally:
+                engine.dispose()
+            if args.json:
+                print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+            else:
+                print(report.render())
+            return 1 if report.total else 0
+        case "relocate":
+            lock = acquire_database_lock(database_url)
+            try:
+                engine = create_db_engine(database_url)
+                try:
+                    upgrade_schema(engine)
+                    report = relocate_paths(
+                        create_session_factory(engine),
+                        old_prefix=args.old,
+                        new_prefix=args.new,
+                        dry_run=args.dry_run,
+                    )
+                finally:
+                    engine.dispose()
+            finally:
+                if lock is not None:
+                    lock.release()
+            _print_maintenance(report, json_output=args.json)
+            return 0
+        case "merge":
+            lock = acquire_database_lock(database_url)
+            try:
+                engine = create_db_engine(database_url)
+                try:
+                    upgrade_schema(engine)
+                    report = merge_tracks(
+                        create_session_factory(engine),
+                        source_selector=args.source,
+                        target_selector=args.target,
+                        dry_run=args.dry_run,
+                    )
+                finally:
+                    engine.dispose()
+            finally:
+                if lock is not None:
+                    lock.release()
+            _print_maintenance(report, json_output=args.json)
+            return 0
+        case _:  # pragma: no cover - argparse enforces the choices
+            raise MaintenanceError(f"unknown identity action: {args.identity_action}")
+
+
+class _MaintenanceReport(Protocol):
+    def to_dict(self) -> dict[str, object]: ...
+
+    def render(self) -> str: ...
+
+
+def _print_maintenance(report: _MaintenanceReport, *, json_output: bool) -> None:
+    if json_output:
+        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(report.render())
+
+
 def command_inspect(settings: Settings) -> int:
     payload = asyncio.run(_inspect(settings))
     print(json.dumps(payload, ensure_ascii=False, indent=2))
@@ -321,6 +400,30 @@ def build_parser() -> argparse.ArgumentParser:
         "doctor", parents=[common], help="check configuration, database and beefweb"
     )
     doctor.add_argument("--json", action="store_true", help="print machine-readable JSON")
+
+    identity = commands.add_parser("identity", help="inspect and repair track identities")
+    identity_commands = identity.add_subparsers(dest="identity_action", required=True)
+
+    conflicts = identity_commands.add_parser(
+        "conflicts", parents=[common], help="list duplicate tracks and ambiguous paths"
+    )
+    conflicts.add_argument("--json", action="store_true", help="print machine-readable JSON")
+
+    relocate = identity_commands.add_parser(
+        "relocate", parents=[common], help="rewrite path identities after a folder move"
+    )
+    relocate.add_argument("--old", required=True, help="old directory or drive prefix")
+    relocate.add_argument("--new", required=True, help="new directory or drive prefix")
+    relocate.add_argument("--dry-run", action="store_true", help="print the plan only")
+    relocate.add_argument("--json", action="store_true", help="print machine-readable JSON")
+
+    merge = identity_commands.add_parser(
+        "merge", parents=[common], help="merge one track into another"
+    )
+    merge.add_argument("source", help="track id or exact file path")
+    merge.add_argument("target", help="track id or exact file path")
+    merge.add_argument("--dry-run", action="store_true", help="print the plan only")
+    merge.add_argument("--json", action="store_true", help="print machine-readable JSON")
 
     migrate = commands.add_parser(
         "migrate-legacy", parents=[common], help="import the legacy SQLite database"

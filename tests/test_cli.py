@@ -4,8 +4,11 @@ import json
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
 
 from fb2k_statistic.cli import main
+from fb2k_statistic.db.engine import create_db_engine, create_session_factory
+from fb2k_statistic.db.models import Track, TrackIdentity
 from fb2k_statistic.doctor import Check
 
 
@@ -13,6 +16,19 @@ def write_config(tmp_path: Path, data: dict[str, object]) -> Path:
     path = tmp_path / "config.json"
     path.write_text(json.dumps(data), encoding="utf-8")
     return path
+
+
+def prepare_identity_db(tmp_path: Path) -> Path:
+    config = write_config(tmp_path, {"database_url": "sqlite:///identity.db"})
+    assert main(["db", "upgrade", "--config", str(config), "--log-level", "ERROR"]) == 0
+    engine = create_db_engine(f"sqlite:///{tmp_path / 'identity.db'}")
+    with create_session_factory(engine)() as session:
+        track = Track(id="a" * 32, title="Song", artists="A")
+        session.add(track)
+        session.add(TrackIdentity(track_id=track.id, kind="path", value="d:/music/a.flac"))
+        session.commit()
+    engine.dispose()
+    return config
 
 
 def test_config_show_redacts_credentials(tmp_path: Path, capsys) -> None:
@@ -123,3 +139,47 @@ def test_doctor_exits_non_zero_on_a_failed_check(
 
     assert code == 1
     assert "[fail] beefweb: unreachable" in capsys.readouterr().out
+
+
+def test_identity_conflicts_json(tmp_path: Path, capsys) -> None:
+    config = prepare_identity_db(tmp_path)
+    capsys.readouterr()
+
+    code = main(
+        ["identity", "conflicts", "--config", str(config), "--json", "--log-level", "ERROR"]
+    )
+
+    payload = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert payload["total"] == 0
+
+
+def test_identity_relocate_dry_run_does_not_change_the_database(tmp_path: Path, capsys) -> None:
+    config = prepare_identity_db(tmp_path)
+    capsys.readouterr()
+
+    code = main(
+        [
+            "identity",
+            "relocate",
+            "--old",
+            "D:/Music",
+            "--new",
+            "E:/Music",
+            "--dry-run",
+            "--json",
+            "--config",
+            str(config),
+            "--log-level",
+            "ERROR",
+        ]
+    )
+
+    payload = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert payload["changes"][0]["new"] == "e:/music/a.flac"
+    engine = create_db_engine(f"sqlite:///{tmp_path / 'identity.db'}")
+    with create_session_factory(engine)() as session:
+        values = {identity.value for identity in session.scalars(select(TrackIdentity))}
+    engine.dispose()
+    assert values == {"d:/music/a.flac"}

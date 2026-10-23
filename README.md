@@ -7,6 +7,7 @@
 - 以文件路径为首选标识，已知路径优先，路径缺失时回退到元数据，改标签不会把历史拆散
 - 每段记录开始时间、收听秒数、起止位置与结束原因
 - 片段保存播放当时的元数据快照，重打标签不会改写历史；快照带完成度与 seek 标记
+- `identity` 命令可以查重复曲目、批量改路径前缀、合并曲目并重挂片段
 - 正在播放的片段每 30 秒写入会话日志，硬杀或断电后重启会恢复为 `recovered` 片段
 - 断线自动重连，指数退避；控制台 Ctrl+C 或 `stop` 命令会先落盘再退出
 - `status` 查看运行状态与今日播放量，`doctor` 依次检查配置、日志、数据库与 beefweb
@@ -69,6 +70,9 @@ uv run fb2k-statistic status                     # 运行状态、今日片段�
 uv run fb2k-statistic status --json              # 同样的内容，供脚本消费
 uv run fb2k-statistic doctor                     # 检查配置、日志、数据库与 beefweb
 uv run fb2k-statistic doctor --json
+uv run fb2k-statistic identity conflicts         # 重复曲目、非规范路径、路径碰撞
+uv run fb2k-statistic identity relocate --old D:/Music --new E:/Music --dry-run
+uv run fb2k-statistic identity merge <source> <target> --dry-run
 uv run fb2k-statistic config show                # 打印生效配置，凭据打码
 uv run fb2k-statistic stop                       # 通知正在运行的采集器落盘退出
 uv run fb2k-statistic db upgrade                 # 应用结构迁移
@@ -77,6 +81,20 @@ uv run fb2k-statistic run --run-for 30           # 跑 30 秒后退出，用于�
 ```
 
 `status` 读取数据库旁的心跳文件，不探测锁，因此可以随时运行而不干扰正在启动的采集器。心跳超过 90 秒未刷新，或心跳里的进程已不存在，都会显示为 `stale`。它会打印生效的配置文件路径，没有找到配置文件时显示 `built-in defaults`。数据库结构需要升级、属于旧版结构或无法读取时，`status` 以退出码 1 结束。`doctor` 在有检查失败时以退出码 1 结束。同一时间只允许一个采集器使用同一个数据库，第二个实例会直接报错退出。`stop` 会在数据库旁写一个 `.stop` 文件，采集器最多几秒内检测到并正常收尾。
+
+## 标识维护
+
+```powershell
+uv run fb2k-statistic identity conflicts
+uv run fb2k-statistic identity relocate --old D:/Music --new E:/Music --dry-run
+uv run fb2k-statistic identity merge <source> <target> --dry-run
+```
+
+- `conflicts` 列出当前元数据相同的多条曲目、未规范化的路径身份、规范化后落到同一路径的身份，以及没有任何身份的曲目。存在条目时退出码为 1。
+- `relocate` 按规范化后的前缀批量改写路径身份，顺带修掉反斜杠或大小写不规范的旧值。目标路径已经属于另一条曲目时整体中止，不会部分写入。
+- `merge` 把 source 的全部片段、会话与身份移到 target，target 保留自己的标题与艺人，专辑和长度只在 target 为空时用 source 补齐。两个参数都可以是 32 位曲目 ID，或库里已有的精确路径。
+- `relocate` 与 `merge` 会先拿数据库锁，采集器在跑时会直接报错；两者都在一个事务里完成，提交前核对曲目、身份、片段与会话的行数，任何一项对不上都会回滚。
+- 三个命令都支持 `--json`，`relocate` 与 `merge` 另外支持 `--dry-run`。
 
 ## 开机自启
 
