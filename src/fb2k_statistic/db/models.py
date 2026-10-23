@@ -67,3 +67,28 @@ class PlaySegment(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
     track: Mapped[Track] = relationship(back_populates="segments")
+
+
+class PlaySession(Base):
+    """Journal entry for a segment that is still open.
+
+    One row exists per playing segment. It is written when playback starts and
+    refreshed at every checkpoint, so a hard kill loses at most one checkpoint
+    interval. A row that survives a crash is converted into a finished segment
+    on the next start. Rows are removed together with the segment they become.
+    """
+
+    __tablename__ = "play_sessions"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    track_id: Mapped[str] = mapped_column(
+        ForeignKey("tracks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    start_position: Mapped[float | None] = mapped_column(Float, nullable=True)
+    listened_seconds: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    last_position: Mapped[float | None] = mapped_column(Float, nullable=True)
+    last_seen: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+    track: Mapped[Track] = relationship()

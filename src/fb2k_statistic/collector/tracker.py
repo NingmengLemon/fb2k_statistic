@@ -10,9 +10,11 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from uuid import uuid4
 
 from fb2k_statistic.domain import (
     CompletedSegment,
+    OpenPlaySession,
     PlaybackSnapshot,
     PlaybackState,
     SegmentEndReason,
@@ -24,6 +26,7 @@ from fb2k_statistic.utils.time import utcnow
 
 @dataclass(slots=True)
 class _OpenSegment:
+    id: str
     key: TrackKey
     metadata: TrackMetadata
     started_at: datetime
@@ -51,6 +54,32 @@ class PlaybackTracker:
     def has_open_segment(self) -> bool:
         return self._open is not None
 
+    @property
+    def open_session_id(self) -> str | None:
+        return self._open.id if self._open is not None else None
+
+    def checkpoint(self, monotonic: float, now: datetime) -> OpenPlaySession | None:
+        """Snapshot the open segment for crash recovery.
+
+        Listening time up to ``monotonic`` is accounted for before returning,
+        so the value is authoritative and a later checkpoint or close only adds
+        the time that follows. Returns ``None`` when no segment is open.
+        """
+        segment = self._open
+        if segment is None:
+            return None
+        self._accumulate(monotonic)
+        segment.last_monotonic = monotonic
+        return OpenPlaySession(
+            id=segment.id,
+            metadata=segment.metadata,
+            started_at=segment.started_at,
+            start_position=segment.start_position,
+            listened_seconds=max(0.0, segment.listened),
+            last_position=segment.last_position,
+            last_seen=now,
+        )
+
     def handle(self, snapshot: PlaybackSnapshot) -> list[CompletedSegment]:
         completed: list[CompletedSegment] = []
         metadata = snapshot.metadata
@@ -65,6 +94,7 @@ class PlaybackTracker:
             if key is not None and snapshot.state == "playing":
                 assert metadata is not None
                 self._open = _OpenSegment(
+                    id=uuid4().hex,
                     key=key,
                     metadata=metadata,
                     started_at=snapshot.wall_time,
@@ -112,4 +142,5 @@ class PlaybackTracker:
             start_position=segment.start_position,
             end_position=segment.last_position,
             end_reason=reason,
+            session_id=segment.id,
         )

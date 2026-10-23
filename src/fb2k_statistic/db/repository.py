@@ -8,8 +8,8 @@ from uuid import uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from fb2k_statistic.db.models import PlaySegment, Track, TrackIdentity, utcnow
-from fb2k_statistic.domain import CompletedSegment, TrackKey, TrackMetadata
+from fb2k_statistic.db.models import PlaySegment, PlaySession, Track, TrackIdentity, utcnow
+from fb2k_statistic.domain import CompletedSegment, OpenPlaySession, TrackKey, TrackMetadata
 
 logger = logging.getLogger(__name__)
 
@@ -61,9 +61,37 @@ class TrackRepository:
         self._link_identities(track, keys)
         return track
 
+    def save_session(self, session: OpenPlaySession) -> PlaySession:
+        """Insert or refresh the journal row of an open play session.
+
+        The track is resolved here rather than only when the segment ends, so
+        the journal row already points at a valid track when recovery runs.
+        """
+        track = self.get_or_create(session.metadata)
+        row = self._session.get(PlaySession, session.id)
+        if row is None:
+            row = PlaySession(id=session.id, track_id=track.id, started_at=session.started_at)
+            self._session.add(row)
+        row.track_id = track.id
+        row.start_position = session.start_position
+        row.listened_seconds = max(0.0, session.listened_seconds)
+        row.last_position = session.last_position
+        row.last_seen = session.last_seen
+        return row
+
+    def close_session(self, session_id: str | None) -> None:
+        """Drop the journal row once its segment has been handled."""
+        if session_id is None:
+            return
+        row = self._session.get(PlaySession, session_id)
+        if row is not None:
+            self._session.delete(row)
+
     def add_segment(
         self, track: Track, segment: CompletedSegment, *, source: str = "collector"
     ) -> PlaySegment:
+        """Append a finished segment and drop its journal row in one transaction."""
+        self.close_session(segment.session_id)
         row = PlaySegment(
             id=uuid4().hex,
             track_id=track.id,

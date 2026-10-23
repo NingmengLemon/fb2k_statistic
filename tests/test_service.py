@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -11,8 +12,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from fb2k_statistic.beefweb import BeefwebClient
 from fb2k_statistic.collector.service import CollectorService, snapshot_from_player
 from fb2k_statistic.config import Settings
-from fb2k_statistic.db.models import PlaySegment, Track
-from fb2k_statistic.domain import CompletedSegment, PlaybackSnapshot, TrackMetadata
+from fb2k_statistic.db.models import PlaySegment, PlaySession, Track
+from fb2k_statistic.domain import CompletedSegment, OpenPlaySession, PlaybackSnapshot, TrackMetadata
+from fb2k_statistic.heartbeat import RUNNING, STOPPED, read_heartbeat
 from fb2k_statistic.models import PlayerState
 
 COLUMNS = ["D:/Music/song.flac", "タイムマシン", "40mP/164/初音ミク", "Album", "248.1066667"]
@@ -216,12 +218,162 @@ async def test_stop_file_triggers_stop(tmp_path, session_factory: sessionmaker[S
     assert not stop_file.exists()
 
 
-def make_snapshot(position: float) -> PlaybackSnapshot:
+def make_snapshot(
+    position: float,
+    *,
+    title: str = "Song",
+    path: str = "D:/Music/song.flac",
+    monotonic: float = 0.0,
+    wall_time: datetime = datetime(2026, 1, 1, 12, 0, 0),
+) -> PlaybackSnapshot:
     return PlaybackSnapshot(
         state="playing",
-        metadata=TrackMetadata(title="Song", artists=("A",), path="D:/Music/song.flac"),
+        metadata=TrackMetadata(title=title, artists=("A",), path=path),
         position=position,
         duration=200.0,
-        monotonic=0.0,
-        wall_time=datetime(2026, 1, 1, 12, 0, 0),
+        monotonic=monotonic,
+        wall_time=wall_time,
     )
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.mono = 0.0
+        self.wall = datetime(2026, 1, 1, 12, 0, 0)
+
+    def advance(self, seconds: float) -> None:
+        self.mono += seconds
+        self.wall += timedelta(seconds=seconds)
+
+
+def make_service(
+    session_factory: sessionmaker[Session],
+    *,
+    clock: Clock | None = None,
+    heartbeat_path: Path | None = None,
+) -> CollectorService:
+    clock = clock or Clock()
+    return CollectorService(
+        make_settings(),
+        session_factory,
+        BeefwebClient("http://127.0.0.1:1/api"),
+        monotonic_fn=lambda: clock.mono,
+        now_fn=lambda: clock.wall,
+        heartbeat_path=heartbeat_path,
+    )
+
+
+async def test_playing_segment_is_journaled(engine, session_factory: sessionmaker[Session]) -> None:
+    service = make_service(session_factory)
+    service._tracker.handle(make_snapshot(0.0))
+
+    await service._sync_session()
+
+    with Session(engine) as session:
+        row = session.scalar(select(PlaySession))
+        assert row is not None
+        assert row.listened_seconds == 0.0
+
+
+async def test_checkpoint_refreshes_the_journal(
+    engine, session_factory: sessionmaker[Session]
+) -> None:
+    clock = Clock()
+    service = make_service(session_factory, clock=clock)
+    service._tracker.handle(make_snapshot(0.0, monotonic=clock.mono, wall_time=clock.wall))
+    await service._sync_session()
+
+    clock.advance(31)
+    service._tracker.handle(make_snapshot(31.0, monotonic=clock.mono, wall_time=clock.wall))
+    await service._sync_session()
+
+    with Session(engine) as session:
+        row = session.scalar(select(PlaySession))
+        assert row is not None
+        assert row.listened_seconds == pytest.approx(31.0)
+        assert row.last_position == 31.0
+
+
+async def test_switch_replaces_the_journal_row(
+    engine, session_factory: sessionmaker[Session]
+) -> None:
+    clock = Clock()
+    service = make_service(session_factory, clock=clock)
+    service._tracker.handle(
+        make_snapshot(0.0, title="A", monotonic=clock.mono, wall_time=clock.wall)
+    )
+    await service._sync_session()
+
+    clock.advance(31)
+    segments = service._tracker.handle(
+        make_snapshot(
+            0.0,
+            title="B",
+            path="D:/Music/other.flac",
+            monotonic=clock.mono,
+            wall_time=clock.wall,
+        )
+    )
+    await service._persist(segments)
+    await service._sync_session()
+
+    with Session(engine) as session:
+        rows = session.scalars(select(PlaySession)).all()
+        assert len(rows) == 1
+        assert rows[0].track.title == "B"
+        assert session.scalar(select(func.count()).select_from(PlaySegment)) == 1
+
+
+async def test_finished_segment_removes_its_journal_row(
+    engine, session_factory: sessionmaker[Session]
+) -> None:
+    service = make_service(session_factory)
+    service._tracker.handle(make_snapshot(0.0))
+    await service._sync_session()
+
+    await service._persist(service._tracker.flush("pause"))
+
+    with Session(engine) as session:
+        assert session.scalar(select(func.count()).select_from(PlaySession)) == 0
+        assert session.scalar(select(func.count()).select_from(PlaySegment)) == 1
+
+
+async def test_checkpoint_failure_is_survivable(
+    engine, session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = make_service(session_factory)
+
+    def boom(_checkpoint: OpenPlaySession) -> None:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(service, "_save_session_sync", boom)
+    service._tracker.handle(make_snapshot(0.0))
+
+    await service._sync_session()
+
+    with Session(engine) as session:
+        assert session.scalar(select(func.count()).select_from(PlaySession)) == 0
+
+
+async def test_heartbeat_marks_running_then_stopped(
+    tmp_path, session_factory: sessionmaker[Session]
+) -> None:
+    heartbeat_path = tmp_path / "db.heartbeat"
+    client = AsyncMock(spec=BeefwebClient)
+    client.get_player.side_effect = RuntimeError("offline")
+    service = CollectorService(
+        make_settings(),
+        session_factory,
+        client,
+        heartbeat_path=heartbeat_path,
+    )
+
+    await service._write_heartbeat(RUNNING)
+    running = read_heartbeat(heartbeat_path)
+    assert running is not None
+    assert running.state == RUNNING
+
+    await service._shutdown()
+    stopped = read_heartbeat(heartbeat_path)
+    assert stopped is not None
+    assert stopped.state == STOPPED

@@ -8,16 +8,18 @@ import logging
 import signal
 import time
 from collections.abc import Awaitable, Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy.orm import Session, sessionmaker
 
+from fb2k_statistic import __version__
 from fb2k_statistic.beefweb import BeefwebClient
 from fb2k_statistic.collector.tracker import PlaybackTracker
 from fb2k_statistic.config import Settings
 from fb2k_statistic.db.repository import TrackRepository
-from fb2k_statistic.domain import CompletedSegment, PlaybackSnapshot, TrackMetadata
+from fb2k_statistic.domain import CompletedSegment, OpenPlaySession, PlaybackSnapshot, TrackMetadata
+from fb2k_statistic.heartbeat import RUNNING, STOPPED, write_heartbeat
 from fb2k_statistic.models import PlayerState
 from fb2k_statistic.utils.artists import split_artists
 from fb2k_statistic.utils.time import utcnow
@@ -87,6 +89,7 @@ class CollectorService:
         now_fn: Callable[[], datetime] = utcnow,
         stop_file: Path | None = None,
         stop_poll_interval: float = 2.0,
+        heartbeat_path: Path | None = None,
     ) -> None:
         self._settings = settings
         self._session_factory = session_factory
@@ -97,7 +100,11 @@ class CollectorService:
         self._now = now_fn
         self._stop_file = stop_file
         self._stop_poll_interval = stop_poll_interval
+        self._heartbeat_path = heartbeat_path
+        self._started_at = datetime.now(UTC)
         self._pending: list[CompletedSegment] = []
+        self._session_id_attempted: str | None = None
+        self._next_checkpoint = 0.0
 
     async def run(self) -> None:
         stop = asyncio.Event()
@@ -106,6 +113,8 @@ class CollectorService:
 
         stream = asyncio.create_task(self._stream_forever(), name="beefweb-stream")
         waiter = asyncio.create_task(stop.wait(), name="stop-waiter")
+        heartbeat = asyncio.create_task(self._heartbeat_forever(), name="heartbeat")
+        checkpointer = asyncio.create_task(self._checkpoint_forever(), name="checkpoint")
         watcher = (
             asyncio.create_task(self._watch_stop_file(stop), name="stop-file-watcher")
             if self._stop_file is not None
@@ -119,7 +128,7 @@ class CollectorService:
                     raise error
             logger.info("stopping collector")
         finally:
-            for task in (stream, waiter, watcher):
+            for task in (stream, waiter, heartbeat, checkpointer, watcher):
                 if task is None:
                     continue
                 task.cancel()
@@ -142,6 +151,7 @@ class CollectorService:
                         now_fn=self._now,
                     )
                     await self._persist(self._tracker.handle(snapshot))
+                    await self._sync_session()
                     backoff = max(self._settings.retry_interval, 0.1)
             except asyncio.CancelledError:
                 raise
@@ -182,6 +192,71 @@ class CollectorService:
                 logger.info("saved %d segment(s)", saved)
                 return
 
+    async def _sync_session(self) -> None:
+        """Mirror the open segment into the journal.
+
+        The row is written as soon as a segment opens and refreshed at most
+        once per ``checkpoint_interval``. Failures are logged and retried at the
+        next interval: a broken journal must never stop playback recording.
+        """
+        session_id = self._tracker.open_session_id
+        if session_id is None:
+            self._session_id_attempted = None
+            return
+
+        now = self._monotonic()
+        if session_id == self._session_id_attempted and now < self._next_checkpoint:
+            return
+        checkpoint = self._tracker.checkpoint(now, self._now())
+        if checkpoint is None:
+            return
+
+        self._session_id_attempted = session_id
+        self._next_checkpoint = now + self._settings.checkpoint_interval
+        try:
+            await asyncio.to_thread(self._save_session_sync, checkpoint)
+        except Exception as exc:
+            logger.warning("could not checkpoint the open segment: %s", exc)
+
+    def _save_session_sync(self, checkpoint: OpenPlaySession) -> None:
+        with self._session_factory() as session:
+            repository = TrackRepository(session, artist_join=self._settings.artist_join)
+            repository.save_session(checkpoint)
+            session.commit()
+
+    async def _checkpoint_forever(self) -> None:
+        """Refresh the journal even when the stream sends no snapshots.
+
+        beefweb may stay silent while the stream is connected, and a stalled
+        stream must not widen the recovery window.
+        """
+        interval = max(1.0, self._settings.checkpoint_interval / 2)
+        while True:
+            await asyncio.sleep(interval)
+            try:
+                await self._sync_session()
+            except Exception as exc:
+                logger.warning("checkpoint task failed: %s", exc)
+
+    async def _heartbeat_forever(self) -> None:
+        while True:
+            await self._write_heartbeat(RUNNING)
+            await asyncio.sleep(self._settings.heartbeat_interval)
+
+    async def _write_heartbeat(self, state: str) -> None:
+        if self._heartbeat_path is None:
+            return
+        try:
+            await asyncio.to_thread(
+                write_heartbeat,
+                self._heartbeat_path,
+                state=state,
+                started_at=self._started_at,
+                version=__version__,
+            )
+        except Exception as exc:
+            logger.warning("could not write heartbeat %s: %s", self._heartbeat_path, exc)
+
     def _handle_persist_failure(self) -> None:
         if len(self._pending) > _MAX_PENDING:
             dropped = len(self._pending) - _MAX_PENDING
@@ -208,6 +283,7 @@ class CollectorService:
                         "skipping segment shorter than threshold: %.2fs",
                         segment.listened_seconds,
                     )
+                    repository.close_session(segment.session_id)
                     continue
                 track = repository.get_or_create(segment.metadata)
                 repository.add_segment(track, segment)
@@ -228,6 +304,7 @@ class CollectorService:
         finally:
             with contextlib.suppress(Exception):
                 await self._client.close()
+            await self._write_heartbeat(STOPPED)
 
     async def _refresh_before_flush(self) -> None:
         """Fetch the player once more so the final position is not stale.

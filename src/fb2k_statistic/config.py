@@ -57,6 +57,8 @@ class Settings(BaseSettings):
     max_retry_interval: float = Field(default=60.0, ge=1.0)
     request_timeout: float = Field(default=10.0, gt=0.0)
     record_threshold: float = Field(default=0.0, ge=0.0)
+    checkpoint_interval: float = Field(default=30.0, ge=1.0)
+    heartbeat_interval: float = Field(default=30.0, ge=1.0)
     log_level: LogLevel = "INFO"
     log_file: str | None = None
     log_max_bytes: int = Field(default=5_000_000, ge=0)

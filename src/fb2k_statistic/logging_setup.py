@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import logging
+import os
+import re
 import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 _FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
 _DATEFMT = "%Y-%m-%d %H:%M:%S"
+_ERROR_LEVELS = frozenset({"ERROR", "CRITICAL"})
+_LINE_PATTERN = re.compile(
+    r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} (DEBUG|INFO|WARNING|ERROR|CRITICAL)\s+.*$"
+)
+_MAX_ERROR_LENGTH = 400
 
 
 def configure_logging(
@@ -49,3 +56,33 @@ def configure_logging(
     )
     logging.getLogger("aiohttp").setLevel(logging.WARNING)
     logging.getLogger("asyncio").setLevel(logging.WARNING)
+
+
+def read_last_error(log_file: Path | None, *, tail_bytes: int = 262_144) -> str | None:
+    """Return the last ERROR or CRITICAL line in the current log file.
+
+    Only the tail is read so that a large log does not end up in memory. A
+    rotated ``.1`` file is not consulted: it is older than the current one.
+    """
+    if log_file is None:
+        return None
+    try:
+        with log_file.open("rb") as handle:
+            size = handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, size - tail_bytes))
+            raw = handle.read()
+    except OSError:
+        return None
+
+    text = raw.decode("utf-8", errors="replace")
+    if size > tail_bytes:
+        _, separator, text = text.partition("\n")
+        if not separator:
+            return None
+
+    last: str | None = None
+    for line in text.splitlines():
+        match = _LINE_PATTERN.match(line)
+        if match and match.group(1) in _ERROR_LEVELS:
+            last = line.strip()[:_MAX_ERROR_LENGTH]
+    return last

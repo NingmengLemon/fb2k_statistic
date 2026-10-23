@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from typing import cast
 
-from sqlalchemy import Connection, Engine, inspect
+from sqlalchemy import Connection, Engine, Table, inspect
 
-from fb2k_statistic.db.models import Base
+from fb2k_statistic.db.models import Base, PlaySession
 from fb2k_statistic.errors import MigrationError
 
 logger = logging.getLogger(__name__)
@@ -21,7 +22,15 @@ def _apply_v1(connection: Connection) -> None:
     Base.metadata.create_all(bind=connection)
 
 
-MIGRATIONS: tuple[tuple[int, Callable[[Connection], None]], ...] = ((1, _apply_v1),)
+def _apply_v2(connection: Connection) -> None:
+    table = cast(Table, PlaySession.__table__)
+    table.create(bind=connection, checkfirst=True)
+
+
+MIGRATIONS: tuple[tuple[int, Callable[[Connection], None]], ...] = (
+    (1, _apply_v1),
+    (2, _apply_v2),
+)
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 

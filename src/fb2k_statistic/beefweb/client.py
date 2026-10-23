@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator, Sequence
 import aiohttp
 
 from fb2k_statistic.beefweb.sse import iter_sse_events
-from fb2k_statistic.errors import BeefwebError
+from fb2k_statistic.errors import BeefwebAuthError, BeefwebError
 from fb2k_statistic.models import PlayerState, QueryResponse
 
 logger = logging.getLogger(__name__)
@@ -60,6 +60,8 @@ class BeefwebClient:
         url = f"{self._base_url}/player"
         params = {"columns": ",".join(columns)}
         async with self.session.get(url, params=params, timeout=self._request_timeout) as response:
+            if response.status == 401:
+                raise BeefwebAuthError("GET /player rejected the configured credentials")
             if response.status != 200:
                 raise BeefwebError(f"GET /player returned HTTP {response.status}")
             payload = await response.json()
@@ -81,6 +83,8 @@ class BeefwebClient:
         async with self.session.get(
             url, params=params, headers=headers, timeout=sse_timeout
         ) as response:
+            if response.status == 401:
+                raise BeefwebAuthError("GET /query/updates rejected the configured credentials")
             if response.status != 200:
                 raise BeefwebError(f"GET /query/updates returned HTTP {response.status}")
             content_type = response.headers.get("Content-Type", "")

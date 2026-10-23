@@ -5,9 +5,9 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from fb2k_statistic.db.models import PlaySegment, Track, TrackIdentity
+from fb2k_statistic.db.models import PlaySegment, PlaySession, Track, TrackIdentity
 from fb2k_statistic.db.repository import TrackRepository
-from fb2k_statistic.domain import CompletedSegment, TrackMetadata
+from fb2k_statistic.domain import CompletedSegment, OpenPlaySession, TrackMetadata
 
 
 def make_metadata(
@@ -133,3 +133,91 @@ def test_segment_is_persisted_with_foreign_key(session_factory: sessionmaker[Ses
         assert stored.listened_seconds == 42.5
         assert stored.end_reason == "pause"
         assert stored.source == "collector"
+
+
+def make_open_session(
+    session_id: str = "session-1",
+    *,
+    title: str = "Song",
+    listened_seconds: float = 30.0,
+) -> OpenPlaySession:
+    return OpenPlaySession(
+        id=session_id,
+        metadata=make_metadata(title),
+        started_at=datetime(2026, 1, 1, 12, 0, 0),
+        start_position=0.0,
+        listened_seconds=listened_seconds,
+        last_position=listened_seconds,
+        last_seen=datetime(2026, 1, 1, 12, 0, 30),
+    )
+
+
+def test_save_session_creates_track_and_journal_row(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        repository = TrackRepository(session)
+        repository.save_session(make_open_session())
+        session.commit()
+
+        assert session.scalar(select(func.count()).select_from(Track)) == 1
+        row = session.scalar(select(PlaySession))
+        assert row is not None
+        assert row.listened_seconds == 30.0
+        assert row.last_position == 30.0
+
+
+def test_save_session_refreshes_the_existing_row(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        repository = TrackRepository(session)
+        repository.save_session(make_open_session(listened_seconds=10.0))
+        session.commit()
+        repository.save_session(make_open_session(listened_seconds=40.0))
+        session.commit()
+
+        rows = session.scalars(select(PlaySession)).all()
+        assert len(rows) == 1
+        assert rows[0].listened_seconds == 40.0
+
+
+def test_finished_segment_removes_the_journal_row(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        repository = TrackRepository(session)
+        journal = repository.save_session(make_open_session())
+        session.commit()
+        track = session.get(Track, journal.track_id)
+        assert track is not None
+        segment = CompletedSegment(
+            metadata=make_metadata(),
+            started_at=datetime(2026, 1, 1, 12, 0, 0),
+            listened_seconds=30.0,
+            start_position=0.0,
+            end_position=30.0,
+            end_reason="switch",
+            session_id=journal.id,
+        )
+
+        repository.add_segment(track, segment)
+        session.commit()
+
+        assert session.scalar(select(func.count()).select_from(PlaySession)) == 0
+        assert session.scalar(select(func.count()).select_from(PlaySegment)) == 1
+
+
+def test_close_session_is_idempotent(session_factory: sessionmaker[Session]) -> None:
+    with session_factory() as session:
+        repository = TrackRepository(session)
+        repository.save_session(make_open_session())
+        session.commit()
+
+        repository.close_session("session-1")
+        session.commit()
+        repository.close_session("session-1")
+        repository.close_session(None)
+        session.commit()
+
+        assert session.scalar(select(func.count()).select_from(PlaySession)) == 0

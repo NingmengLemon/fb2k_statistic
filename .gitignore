@@ -189,3 +189,4 @@ fb2kstat.lock
 /startup-error.log
 !/start.cmd
 *.db.stop
+*.db.heartbeat

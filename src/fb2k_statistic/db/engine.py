@@ -57,3 +57,10 @@ def stop_path_for_url(database_url: str) -> Path | None:
     if database_path is None:
         return None
     return database_path.with_name(f"{database_path.name}.stop")
+
+
+def heartbeat_path_for_url(database_url: str) -> Path | None:
+    database_path = sqlite_path_from_url(database_url)
+    if database_path is None:
+        return None
+    return database_path.with_name(f"{database_path.name}.heartbeat")

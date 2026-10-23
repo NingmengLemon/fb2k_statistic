@@ -146,3 +146,55 @@ def test_retag_on_same_path_keeps_segment_open(tracker: PlaybackTracker, clock: 
 def test_no_metadata_at_all_is_ignored(tracker: PlaybackTracker, clock: Clock) -> None:
     assert tracker.handle(clock.snapshot("playing", None, 0)) == []
     assert not tracker.has_open_segment
+
+
+def test_checkpoint_reports_listened_time_once(tracker: PlaybackTracker, clock: Clock) -> None:
+    tracker.handle(clock.snapshot("playing", meta("A"), 0))
+    session_id = tracker.open_session_id
+    assert session_id is not None
+
+    clock.advance(10)
+    tracker.handle(clock.snapshot("playing", meta("A"), 10))
+    first = tracker.checkpoint(clock.mono, clock.wall)
+    assert first is not None
+    assert first.id == session_id
+    assert first.listened_seconds == pytest.approx(10.0)
+    assert first.last_position == 10
+
+    clock.advance(5)
+    second = tracker.checkpoint(clock.mono, clock.wall)
+    assert second is not None
+    assert second.listened_seconds == pytest.approx(15.0)
+
+    clock.advance(5)
+    segments = tracker.flush("shutdown")
+    assert segments[0].listened_seconds == pytest.approx(20.0)
+
+
+def test_checkpoint_without_open_segment_returns_none(
+    tracker: PlaybackTracker, clock: Clock
+) -> None:
+    assert tracker.open_session_id is None
+    assert tracker.checkpoint(clock.mono, clock.wall) is None
+
+
+def test_completed_segment_keeps_session_id(tracker: PlaybackTracker, clock: Clock) -> None:
+    tracker.handle(clock.snapshot("playing", meta("A"), 0))
+    session_id = tracker.open_session_id
+    clock.advance(3)
+    segments = tracker.handle(clock.snapshot("paused", meta("A"), 3))
+
+    assert len(segments) == 1
+    assert segments[0].session_id == session_id
+
+
+def test_switch_starts_a_new_session(tracker: PlaybackTracker, clock: Clock) -> None:
+    tracker.handle(clock.snapshot("playing", meta("A"), 0))
+    first = tracker.open_session_id
+    clock.advance(2)
+    tracker.handle(clock.snapshot("playing", meta("B"), 0))
+    second = tracker.open_session_id
+
+    assert first is not None
+    assert second is not None
+    assert first != second

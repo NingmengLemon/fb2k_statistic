@@ -15,6 +15,10 @@ class BeefwebError(Fb2kStatisticError):
     """The beefweb API returned an unexpected response."""
 
 
+class BeefwebAuthError(BeefwebError):
+    """beefweb rejected the configured credentials."""
+
+
 class MigrationError(Fb2kStatisticError):
     """Legacy data could not be migrated or failed verification."""
 

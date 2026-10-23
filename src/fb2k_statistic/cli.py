@@ -18,13 +18,17 @@ from fb2k_statistic.config import Settings, load_settings
 from fb2k_statistic.db.engine import (
     create_db_engine,
     create_session_factory,
+    heartbeat_path_for_url,
     stop_path_for_url,
 )
 from fb2k_statistic.db.locking import acquire_database_lock
 from fb2k_statistic.db.migrate_legacy import migrate_legacy
 from fb2k_statistic.db.migrations import current_schema_version, upgrade_schema
+from fb2k_statistic.db.recovery import recover_open_sessions
+from fb2k_statistic.doctor import has_failures, render_checks, run_doctor
 from fb2k_statistic.errors import ConfigError, Fb2kStatisticError
 from fb2k_statistic.logging_setup import configure_logging
+from fb2k_statistic.status import collect_status, render_status
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +61,10 @@ def dispatch(args: argparse.Namespace) -> int:
             return command_inspect(settings)
         case "stop":
             return command_stop(args, settings)
+        case "status":
+            return command_status(args, settings)
+        case "doctor":
+            return command_doctor(args, settings)
         case "migrate-legacy":
             return command_migrate(args, settings)
         case "db":
@@ -113,6 +121,14 @@ def command_run(args: argparse.Namespace, settings: Settings) -> int:
         engine = create_db_engine(database_url)
         upgrade_schema(engine)
         session_factory = create_session_factory(engine)
+        report = recover_open_sessions(session_factory, record_threshold=settings.record_threshold)
+        if report.total:
+            logger.warning(
+                "recovered %d interrupted segment(s) for %.0f seconds; skipped %d",
+                report.recovered,
+                report.listened_seconds,
+                report.skipped,
+            )
         client = BeefwebClient(
             settings.api_root,
             username=settings.username,
@@ -124,6 +140,7 @@ def command_run(args: argparse.Namespace, settings: Settings) -> int:
             session_factory,
             client,
             stop_file=stop_path_for_url(database_url),
+            heartbeat_path=heartbeat_path_for_url(database_url),
         )
         logger.info("collecting from %s", settings.api_root)
         try:
@@ -150,6 +167,26 @@ def command_stop(args: argparse.Namespace, settings: Settings) -> int:
     stop_file.touch()
     print(f"stop requested: {stop_file}")
     return 0
+
+
+def command_status(args: argparse.Namespace, settings: Settings) -> int:
+    report = collect_status(settings, args.config)
+    if args.json:
+        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(render_status(report))
+    return 1 if report.errors else 0
+
+
+def command_doctor(args: argparse.Namespace, settings: Settings) -> int:
+    checks = run_doctor(settings, args.config)
+    failed = has_failures(checks)
+    if args.json:
+        payload = {"ok": not failed, "checks": [check.to_dict() for check in checks]}
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(render_checks(checks))
+    return 1 if failed else 0
 
 
 def command_inspect(settings: Settings) -> int:
@@ -268,6 +305,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     commands.add_parser("inspect", parents=[common], help="print the current player state once")
     commands.add_parser("stop", parents=[common], help="ask a running collector to stop gracefully")
+
+    status = commands.add_parser(
+        "status", parents=[common], help="print collector state and recent activity"
+    )
+    status.add_argument("--json", action="store_true", help="print machine-readable JSON")
+
+    doctor = commands.add_parser(
+        "doctor", parents=[common], help="check configuration, database and beefweb"
+    )
+    doctor.add_argument("--json", action="store_true", help="print machine-readable JSON")
 
     migrate = commands.add_parser(
         "migrate-legacy", parents=[common], help="import the legacy SQLite database"

@@ -121,3 +121,12 @@ def test_example_config_is_usable() -> None:
 
     assert settings.preserved_artists == ["Leo/need"]
     assert settings.log_file == "fb2kstat.log"
+    assert settings.checkpoint_interval == 30.0
+    assert settings.heartbeat_interval == 30.0
+
+
+def test_interval_settings_are_validated(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError):
+        load_settings(write_config(tmp_path, {"checkpoint_interval": 0}))
+    with pytest.raises(ValidationError):
+        load_settings(write_config(tmp_path, {"heartbeat_interval": 0}))

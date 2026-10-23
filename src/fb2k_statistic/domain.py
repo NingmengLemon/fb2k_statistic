@@ -10,7 +10,9 @@ from fb2k_statistic.utils.identity import metadata_identity, normalize_path
 
 PlaybackState = Literal["stopped", "playing", "paused"]
 IdentityKind = Literal["path", "metadata", "legacy"]
-SegmentEndReason = Literal["switch", "pause", "stop", "disconnect", "shutdown", "legacy"]
+SegmentEndReason = Literal[
+    "switch", "pause", "stop", "disconnect", "shutdown", "legacy", "recovered"
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +75,24 @@ class PlaybackSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class OpenPlaySession:
+    """A segment that is still being listened to.
+
+    The collector mirrors this state into ``play_sessions`` so that a finished
+    segment survives a hard kill. ``last_position`` is the last observed
+    playback position, not the final one.
+    """
+
+    id: str
+    metadata: TrackMetadata
+    started_at: datetime
+    start_position: float | None
+    listened_seconds: float
+    last_position: float | None
+    last_seen: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class CompletedSegment:
     """One contiguous listening segment ready to be persisted."""
 
@@ -82,3 +102,4 @@ class CompletedSegment:
     start_position: float | None
     end_position: float | None
     end_reason: SegmentEndReason
+    session_id: str | None = None
