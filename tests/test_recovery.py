@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -15,13 +16,18 @@ def open_session(*, listened_seconds: float = 42.0) -> OpenPlaySession:
     return OpenPlaySession(
         id="session-1",
         metadata=TrackMetadata(
-            title="Song", artists=("A",), album="Album", path="D:/Music/song.flac"
+            title="Song",
+            artists=("A",),
+            album="Album",
+            length_seconds=100.0,
+            path="D:/Music/song.flac",
         ),
         started_at=datetime(2026, 1, 1, 12, 0, 0),
         start_position=10.0,
         listened_seconds=listened_seconds,
         last_position=52.0,
         last_seen=datetime(2026, 1, 1, 12, 0, 42),
+        seeked=True,
     )
 
 
@@ -53,6 +59,13 @@ def test_journal_row_becomes_a_recovered_segment(
         assert segment.start_position == 10.0
         assert segment.end_position == 52.0
         assert segment.end_reason == "recovered"
+        assert segment.title_at_play == "Song"
+        assert segment.artists_at_play == ["A"]
+        assert segment.album_at_play == "Album"
+        assert segment.length_at_play == 100.0
+        assert segment.path_at_play == "D:/Music/song.flac"
+        assert segment.completion == pytest.approx(0.42)
+        assert segment.seeked is True
 
 
 def test_recovery_is_idempotent(session_factory: sessionmaker[Session]) -> None:

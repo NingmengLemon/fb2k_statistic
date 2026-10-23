@@ -134,6 +134,62 @@ def test_segment_is_persisted_with_foreign_key(session_factory: sessionmaker[Ses
         assert stored.listened_seconds == 42.5
         assert stored.end_reason == "pause"
         assert stored.source == "collector"
+        assert stored.title_at_play == "Song"
+        assert stored.artists_at_play == ["A"]
+        assert stored.path_at_play == "D:/Music/song.flac"
+        assert stored.completion is None
+        assert stored.seeked is False
+
+
+def test_segment_snapshot_survives_a_later_retag(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        repository = TrackRepository(session)
+        track = repository.get_or_create(make_metadata("Old title"))
+        segment = CompletedSegment(
+            metadata=make_metadata("Old title"),
+            started_at=datetime(2026, 1, 1, 12, 0, 0),
+            listened_seconds=10.0,
+            start_position=0.0,
+            end_position=10.0,
+            end_reason="pause",
+        )
+        repository.add_segment(track, segment)
+        session.commit()
+
+        repository.get_or_create(make_metadata("New title"))
+        session.commit()
+
+        stored = session.scalar(select(PlaySegment))
+        assert stored is not None
+        assert stored.title_at_play == "Old title"
+        assert track.title == "New title"
+
+
+def test_segment_records_completion_and_seek(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        repository = TrackRepository(session)
+        metadata = TrackMetadata(title="Song", artists=("A",), length_seconds=200.0)
+        track = repository.get_or_create(metadata)
+        segment = CompletedSegment(
+            metadata=metadata,
+            started_at=datetime(2026, 1, 1, 12, 0, 0),
+            listened_seconds=50.0,
+            start_position=20.0,
+            end_position=70.0,
+            end_reason="pause",
+            seeked=True,
+        )
+        repository.add_segment(track, segment)
+        session.commit()
+
+        stored = session.scalar(select(PlaySegment))
+        assert stored is not None
+        assert stored.completion == 0.25
+        assert stored.seeked is True
 
 
 def make_open_session(

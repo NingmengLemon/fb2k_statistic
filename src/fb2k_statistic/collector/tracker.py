@@ -23,6 +23,9 @@ from fb2k_statistic.domain import (
 )
 from fb2k_statistic.utils.time import utcnow
 
+_SEEK_TOLERANCE_SECONDS = 3.0
+_START_SEEK_THRESHOLD_SECONDS = 1.0
+
 
 @dataclass(slots=True)
 class _OpenSegment:
@@ -35,6 +38,7 @@ class _OpenSegment:
     last_position: float
     last_state: PlaybackState
     listened: float = 0.0
+    seeked: bool = False
 
 
 class PlaybackTracker:
@@ -78,6 +82,7 @@ class PlaybackTracker:
             listened_seconds=max(0.0, segment.listened),
             last_position=segment.last_position,
             last_seen=now,
+            seeked=segment.seeked,
         )
 
     def handle(self, snapshot: PlaybackSnapshot) -> list[CompletedSegment]:
@@ -86,9 +91,19 @@ class PlaybackTracker:
         key = metadata.play_key if metadata is not None else None
 
         if self._open is not None:
+            segment = self._open
+            elapsed = snapshot.monotonic - segment.last_monotonic
             self._accumulate(snapshot.monotonic)
-            if key != self._open.key:
+            if key != segment.key:
                 completed.append(self._close("stop" if key is None else "switch"))
+            elif (
+                snapshot.state == "playing"
+                and segment.last_state == "playing"
+                and elapsed > 0
+                and abs((snapshot.position - segment.last_position) - elapsed)
+                > _SEEK_TOLERANCE_SECONDS
+            ):
+                segment.seeked = True
 
         if self._open is None:
             if key is not None and snapshot.state == "playing":
@@ -102,6 +117,7 @@ class PlaybackTracker:
                     last_monotonic=snapshot.monotonic,
                     last_position=snapshot.position,
                     last_state="playing",
+                    seeked=snapshot.position > _START_SEEK_THRESHOLD_SECONDS,
                 )
             return completed
 
@@ -143,4 +159,5 @@ class PlaybackTracker:
             end_position=segment.last_position,
             end_reason=reason,
             session_id=segment.id,
+            seeked=segment.seeked,
         )

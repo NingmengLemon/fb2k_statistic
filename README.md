@@ -6,6 +6,7 @@
 
 - 以文件路径为首选标识，已知路径优先，路径缺失时回退到元数据，改标签不会把历史拆散
 - 每段记录开始时间、收听秒数、起止位置与结束原因
+- 片段保存播放当时的元数据快照，重打标签不会改写历史；快照带完成度与 seek 标记
 - 正在播放的片段每 30 秒写入会话日志，硬杀或断电后重启会恢复为 `recovered` 片段
 - 断线自动重连，指数退避；控制台 Ctrl+C 或 `stop` 命令会先落盘再退出
 - `status` 查看运行状态与今日播放量，`doctor` 依次检查配置、日志、数据库与 beefweb
@@ -95,14 +96,18 @@ uv run fb2k-statistic run --run-for 30           # 跑 30 秒后退出，用于�
 tracks(id, title, artists, album, length_seconds, created_at, updated_at)
 track_identities(track_id, kind, value)   # kind: path / metadata / legacy
 play_segments(track_id, started_at, listened_seconds, start_position,
-              end_position, end_reason, source, created_at)
+              end_position, end_reason, source, title_at_play,
+              artists_at_play, album_at_play, length_at_play, path_at_play,
+              completion, seeked, created_at)
 play_sessions(id, track_id, started_at, start_position, listened_seconds,
-              last_position, last_seen, created_at)
+              last_position, last_seen, title_at_play, artists_at_play,
+              album_at_play, length_at_play, path_at_play, seeked, created_at)
 ```
 
 - `kind=path` 是首选标识，值经过反斜杠折叠、大小写归一；已知路径永远不会被冲突的元数据顶掉
 - `kind=metadata` 是标题与艺人集合的规范化 JSON，用于流媒体与未知路径的回退
 - `kind=legacy` 保存旧库的 `music_id`，只用于追溯，不参与新播放的匹配
+- `*_at_play` 是播放当时的元数据快照，只增不改；`artists_at_play` 存 JSON 数组，`completion` 是收听秒数除以片段长度并截断到 0 到 1，`seeked` 表示从非零位置开始或在片段内检测到位置跳变
 
 `play_sessions` 是进行中片段的会话日志，每条播放记录一行，正常结束时与对应的 `play_segments` 行在同一事务里切换。它不保存历史，只保存当前这一段；启动时遗留的行会转成 `recovered` 片段。
 

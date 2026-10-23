@@ -52,7 +52,7 @@ def test_db_upgrade_creates_schema(tmp_path: Path, capsys) -> None:
     assert (tmp_path / "fresh.db").exists()
 
     assert main(["db", "version", "--config", str(config), "--log-level", "ERROR"]) == 0
-    assert "schema version: 2" in capsys.readouterr().out
+    assert "schema version: 3" in capsys.readouterr().out
 
 
 def test_stop_command_writes_stop_file(tmp_path: Path) -> None:

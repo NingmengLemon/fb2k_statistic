@@ -27,9 +27,38 @@ def _apply_v2(connection: Connection) -> None:
     table.create(bind=connection, checkfirst=True)
 
 
+_SNAPSHOT_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("title_at_play", "VARCHAR(512)"),
+    ("artists_at_play", "JSON"),
+    ("album_at_play", "VARCHAR(512)"),
+    ("length_at_play", "FLOAT"),
+    ("path_at_play", "VARCHAR(2048)"),
+    ("seeked", "BOOLEAN NOT NULL DEFAULT 0"),
+)
+_SEGMENT_SNAPSHOT_COLUMNS: tuple[tuple[str, str], ...] = (
+    *_SNAPSHOT_COLUMNS,
+    ("completion", "FLOAT"),
+)
+
+
+def _apply_v3(connection: Connection) -> None:
+    _add_missing_columns(connection, "play_segments", _SEGMENT_SNAPSHOT_COLUMNS)
+    _add_missing_columns(connection, "play_sessions", _SNAPSHOT_COLUMNS)
+
+
+def _add_missing_columns(
+    connection: Connection, table: str, columns: tuple[tuple[str, str], ...]
+) -> None:
+    existing = {column["name"] for column in inspect(connection).get_columns(table)}
+    for name, ddl in columns:
+        if name not in existing:
+            connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+
+
 MIGRATIONS: tuple[tuple[int, Callable[[Connection], None]], ...] = (
     (1, _apply_v1),
     (2, _apply_v2),
+    (3, _apply_v3),
 )
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 

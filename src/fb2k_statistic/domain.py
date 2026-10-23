@@ -90,6 +90,7 @@ class OpenPlaySession:
     listened_seconds: float
     last_position: float | None
     last_seen: datetime
+    seeked: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,3 +104,4 @@ class CompletedSegment:
     end_position: float | None
     end_reason: SegmentEndReason
     session_id: str | None = None
+    seeked: bool = False

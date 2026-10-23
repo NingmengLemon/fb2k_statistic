@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from fb2k_statistic.db.models import PlaySession, Track
 from fb2k_statistic.db.repository import TrackRepository
+from fb2k_statistic.domain import TrackMetadata
 
 logger = logging.getLogger(__name__)
 
@@ -54,8 +55,19 @@ def recover_open_sessions(
                 repository.close_session(row.id)
                 skipped += 1
                 continue
+            metadata = TrackMetadata(
+                title=row.title_at_play or track.title,
+                artists=tuple(row.artists_at_play or ()),
+                album=row.album_at_play if row.album_at_play is not None else track.album,
+                length_seconds=(
+                    row.length_at_play if row.length_at_play is not None else track.length_seconds
+                ),
+                path=row.path_at_play,
+            )
             segment = repository.add_finished_segment(
                 track,
+                metadata=metadata,
+                seeked=row.seeked,
                 session_id=row.id,
                 started_at=row.started_at,
                 listened_seconds=listened,

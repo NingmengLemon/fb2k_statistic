@@ -198,3 +198,55 @@ def test_switch_starts_a_new_session(tracker: PlaybackTracker, clock: Clock) -> 
     assert first is not None
     assert second is not None
     assert first != second
+
+
+def test_forward_seek_marks_the_segment(tracker: PlaybackTracker, clock: Clock) -> None:
+    tracker.handle(clock.snapshot("playing", meta("A"), 0))
+    clock.advance(2)
+    tracker.handle(clock.snapshot("playing", meta("A"), 2))
+    clock.advance(2)
+    tracker.handle(clock.snapshot("playing", meta("A"), 120))
+    clock.advance(2)
+    segments = tracker.handle(clock.snapshot("paused", meta("A"), 122))
+
+    assert len(segments) == 1
+    assert segments[0].seeked is True
+
+
+def test_normal_progress_is_not_a_seek(tracker: PlaybackTracker, clock: Clock) -> None:
+    tracker.handle(clock.snapshot("playing", meta("A"), 0))
+    for _ in range(3):
+        clock.advance(5)
+        tracker.handle(clock.snapshot("playing", meta("A"), clock.mono))
+    clock.advance(1)
+    segments = tracker.handle(clock.snapshot("paused", meta("A"), clock.mono))
+
+    assert len(segments) == 1
+    assert segments[0].seeked is False
+
+
+def test_starting_mid_track_marks_the_segment(tracker: PlaybackTracker, clock: Clock) -> None:
+    tracker.handle(clock.snapshot("playing", meta("A"), 90))
+    clock.advance(2)
+    segments = tracker.handle(clock.snapshot("paused", meta("A"), 92))
+
+    assert len(segments) == 1
+    assert segments[0].seeked is True
+
+
+def test_pause_after_a_long_gap_is_not_a_seek(tracker: PlaybackTracker, clock: Clock) -> None:
+    tracker.handle(clock.snapshot("playing", meta("A"), 0))
+    clock.advance(60)
+    segments = tracker.handle(clock.snapshot("paused", meta("A"), 0))
+
+    assert len(segments) == 1
+    assert segments[0].seeked is False
+
+
+def test_checkpoint_carries_the_seek_flag(tracker: PlaybackTracker, clock: Clock) -> None:
+    tracker.handle(clock.snapshot("playing", meta("A"), 50))
+
+    checkpoint = tracker.checkpoint(clock.mono, clock.wall)
+
+    assert checkpoint is not None
+    assert checkpoint.seeked is True

@@ -4,7 +4,16 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    String,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from fb2k_statistic.utils.time import utcnow
@@ -64,6 +73,13 @@ class PlaySegment(Base):
     end_position: Mapped[float | None] = mapped_column(Float, nullable=True)
     end_reason: Mapped[str] = mapped_column(String(16), nullable=False)
     source: Mapped[str] = mapped_column(String(16), nullable=False, default="collector")
+    title_at_play: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    artists_at_play: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    album_at_play: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    length_at_play: Mapped[float | None] = mapped_column(Float, nullable=True)
+    path_at_play: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    completion: Mapped[float | None] = mapped_column(Float, nullable=True)
+    seeked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
     track: Mapped[Track] = relationship(back_populates="segments")
@@ -89,6 +105,12 @@ class PlaySession(Base):
     listened_seconds: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     last_position: Mapped[float | None] = mapped_column(Float, nullable=True)
     last_seen: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    title_at_play: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    artists_at_play: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    album_at_play: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    length_at_play: Mapped[float | None] = mapped_column(Float, nullable=True)
+    path_at_play: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    seeked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
     track: Mapped[Track] = relationship()

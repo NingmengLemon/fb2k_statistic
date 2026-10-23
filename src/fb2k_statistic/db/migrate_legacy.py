@@ -182,6 +182,7 @@ def migrate_legacy(
                 "end_position": None,
                 "end_reason": "legacy",
                 "source": "legacy",
+                "seeked": False,
                 "created_at": now,
             }
         )

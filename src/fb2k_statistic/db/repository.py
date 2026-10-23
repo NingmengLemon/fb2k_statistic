@@ -87,6 +87,7 @@ class TrackRepository:
         row.listened_seconds = max(0.0, session.listened_seconds)
         row.last_position = session.last_position
         row.last_seen = session.last_seen
+        _apply_snapshot(row, session.metadata, session.seeked)
         return row
 
     def refresh_session(self, session: OpenPlaySession) -> bool:
@@ -101,6 +102,7 @@ class TrackRepository:
         row.listened_seconds = max(0.0, session.listened_seconds)
         row.last_position = session.last_position
         row.last_seen = session.last_seen
+        _apply_snapshot(row, session.metadata, session.seeked)
         return True
 
     def close_session(self, session_id: str | None) -> None:
@@ -117,6 +119,8 @@ class TrackRepository:
         """Append a finished segment and drop its journal row in one transaction."""
         return self.add_finished_segment(
             track,
+            metadata=segment.metadata,
+            seeked=segment.seeked,
             session_id=segment.session_id,
             started_at=segment.started_at,
             listened_seconds=segment.listened_seconds,
@@ -130,12 +134,14 @@ class TrackRepository:
         self,
         track: Track,
         *,
+        metadata: TrackMetadata,
         session_id: str | None,
         started_at: datetime,
         listened_seconds: float,
         start_position: float | None,
         end_position: float | None,
         end_reason: SegmentEndReason,
+        seeked: bool = False,
         source: str = "collector",
     ) -> PlaySegment | None:
         """Store a segment once and close its journal row.
@@ -159,6 +165,8 @@ class TrackRepository:
             end_reason=end_reason,
             source=source,
         )
+        _apply_snapshot(row, metadata, seeked)
+        row.completion = _completion(listened_seconds, metadata.length_seconds)
         self._session.add(row)
         return row
 
@@ -204,3 +212,19 @@ class TrackRepository:
                     key.value,
                     identity.track_id,
                 )
+
+
+def _apply_snapshot(row: PlaySegment | PlaySession, metadata: TrackMetadata, seeked: bool) -> None:
+    """Copy the playback-time metadata onto a segment or journal row."""
+    row.title_at_play = metadata.title
+    row.artists_at_play = list(metadata.artists) or None
+    row.album_at_play = metadata.album
+    row.length_at_play = metadata.length_seconds
+    row.path_at_play = metadata.path
+    row.seeked = seeked
+
+
+def _completion(listened_seconds: float, length_seconds: float | None) -> float | None:
+    if length_seconds is None or length_seconds <= 0:
+        return None
+    return max(0.0, min(1.0, listened_seconds / length_seconds))
