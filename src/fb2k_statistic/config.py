@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     fpcalc_path: str = "fpcalc"
     fingerprint_length: int = Field(default=120, gt=0)
     fingerprint_timeout: float = Field(default=30.0, gt=0.0)
+    backup_keep: int = Field(default=7, ge=1)
 
     retry_interval: float = Field(default=2.0, ge=0.0)
     max_retry_interval: float = Field(default=60.0, ge=1.0)

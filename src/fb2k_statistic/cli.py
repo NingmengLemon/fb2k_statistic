@@ -13,20 +13,29 @@ from pathlib import Path
 from typing import Protocol, TextIO
 
 from pydantic import ValidationError
+from sqlalchemy import Engine
 
+from fb2k_statistic.banner import startup_banner
 from fb2k_statistic.beefweb import BeefwebClient
 from fb2k_statistic.collector.service import COLUMNS, CollectorService, snapshot_from_player
 from fb2k_statistic.config import Settings, load_settings
+from fb2k_statistic.db.backup import backup_database
 from fb2k_statistic.db.engine import (
     create_db_engine,
     create_session_factory,
     heartbeat_path_for_url,
+    sqlite_path_from_url,
     stop_path_for_url,
 )
+from fb2k_statistic.db.health import check_database
 from fb2k_statistic.db.locking import acquire_database_lock
 from fb2k_statistic.db.maintenance import find_conflicts, merge_tracks, relocate_paths
 from fb2k_statistic.db.migrate_legacy import migrate_legacy
-from fb2k_statistic.db.migrations import current_schema_version, upgrade_schema
+from fb2k_statistic.db.migrations import (
+    SCHEMA_VERSION,
+    current_schema_version,
+    upgrade_schema,
+)
 from fb2k_statistic.db.recovery import recover_open_sessions
 from fb2k_statistic.doctor import has_failures, render_checks, run_doctor
 from fb2k_statistic.errors import ConfigError, Fb2kStatisticError, MaintenanceError
@@ -72,6 +81,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 def dispatch(args: argparse.Namespace) -> int:
     config_path = _resolve_config_path(args)
     args.config = config_path
+    if args.command == "config" and args.config_action == "init":
+        return command_config(args, Settings())
     settings = load_and_configure(args, config_path)
     match args.command:
         case "run":
@@ -92,6 +103,8 @@ def dispatch(args: argparse.Namespace) -> int:
             return command_export(args, settings)
         case "fingerprint":
             return command_fingerprint(args, settings)
+        case "backup":
+            return command_backup(args, settings)
         case "migrate-legacy":
             return command_migrate(args, settings)
         case "db":
@@ -103,6 +116,8 @@ def dispatch(args: argparse.Namespace) -> int:
 
 
 def _resolve_config_path(args: argparse.Namespace) -> Path | None:
+    if args.command == "config" and args.config_action == "init":
+        return args.config
     if args.config is not None:
         if not args.config.exists():
             raise ConfigError(f"config file not found: {args.config}")
@@ -145,7 +160,10 @@ def command_run(args: argparse.Namespace, settings: Settings) -> int:
     database_url = settings.resolve_database_url(args.config)
     lock = acquire_database_lock(database_url)
     try:
+        for line in startup_banner(settings, args.config, database_url):
+            logger.info("%s", line)
         engine = create_db_engine(database_url)
+        _backup_before_upgrade(database_url, engine, settings)
         upgrade_schema(engine)
         session_factory = create_session_factory(engine)
         if lock is None:
@@ -506,18 +524,85 @@ def command_db(args: argparse.Namespace, settings: Settings) -> int:
         lock = acquire_database_lock(database_url)
         try:
             engine = create_db_engine(database_url)
+            _backup_before_upgrade(database_url, engine, settings)
             version = upgrade_schema(engine)
             print(f"schema version: {version}")
             return 0
         finally:
             if lock is not None:
                 lock.release()
+    if args.db_action == "check":
+        path = sqlite_path_from_url(database_url)
+        if path is not None and not path.exists():
+            raise MaintenanceError(f"database does not exist: {path}")
+        engine = create_db_engine(database_url)
+        try:
+            if current_schema_version(engine) == 0:
+                raise MaintenanceError("database is not initialized; run `db upgrade`")
+            report = check_database(engine)
+        finally:
+            engine.dispose()
+        if args.json:
+            print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+        else:
+            print(report.render())
+        return 0 if report.ok else 1
     engine = create_db_engine(database_url)
-    print(f"schema version: {current_schema_version(engine)}")
+    version = current_schema_version(engine)
+    engine.dispose()
+    print(f"schema version: {version}")
+    return 0
+
+
+def _backup_before_upgrade(database_url: str, engine: Engine, settings: Settings) -> None:
+    version = current_schema_version(engine)
+    if version <= 0 or version >= SCHEMA_VERSION:
+        return
+    if sqlite_path_from_url(database_url) is None:
+        logger.warning("skipping pre-migration backup: the database is not a SQLite file")
+        return
+    result = backup_database(database_url, keep=settings.backup_keep)
+    logger.info(
+        "backed up schema %s to %s before migrating to %s",
+        version,
+        result.path,
+        SCHEMA_VERSION,
+    )
+
+
+def command_backup(args: argparse.Namespace, settings: Settings) -> int:
+    if args.backup_action != "create":
+        raise ConfigError(f"unknown backup action: {args.backup_action}")
+    keep = args.keep if args.keep is not None else settings.backup_keep
+    result = backup_database(settings.resolve_database_url(args.config), keep=keep)
+    if args.json:
+        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(f"backup: {result.path}")
+        print(f"size: {result.size_bytes} bytes")
+        print(f"retained: {result.retained}")
     return 0
 
 
 def command_config(args: argparse.Namespace, settings: Settings) -> int:
+    if args.config_action == "init":
+        target = args.config if args.config is not None else Path("config.json")
+        if target.exists() and not args.force:
+            raise ConfigError(f"refusing to overwrite {target}; pass --force")
+        payload = Settings().model_dump(mode="json", exclude={"password", "username"})
+        payload["username"] = None
+        payload["password"] = None
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        print(f"wrote {target}")
+        return 0
+    if args.config_action == "check":
+        location = args.config if args.config is not None else "defaults"
+        print(f"configuration is valid: {location}")
+        return 0
     if args.config_action != "show":
         raise ConfigError(f"unknown config action: {args.config_action}")
     payload = settings.model_dump(mode="json", exclude={"password", "username"})
@@ -662,12 +747,31 @@ def build_parser() -> argparse.ArgumentParser:
     database_commands.add_parser(
         "version", parents=[common], help="print the current schema version"
     )
+    db_check = database_commands.add_parser(
+        "check", parents=[common], help="run integrity and foreign key checks"
+    )
+    db_check.add_argument("--json", action="store_true", help="print machine-readable JSON")
+
+    backup = commands.add_parser("backup", help="database backups")
+    backup_commands = backup.add_subparsers(dest="backup_action", required=True)
+    backup_create = backup_commands.add_parser(
+        "create", parents=[common], help="write a consistent SQLite backup"
+    )
+    backup_create.add_argument(
+        "--keep", type=_positive_int, default=None, help="keep this many backups"
+    )
+    backup_create.add_argument("--json", action="store_true", help="print machine-readable JSON")
 
     config = commands.add_parser("config", help="configuration helpers")
     config_commands = config.add_subparsers(dest="config_action", required=True)
     config_commands.add_parser(
         "show", parents=[common], help="print the effective configuration, redacted"
     )
+    config_init = config_commands.add_parser(
+        "init", parents=[common], help="write a configuration file with defaults"
+    )
+    config_init.add_argument("--force", action="store_true", help="overwrite an existing file")
+    config_commands.add_parser("check", parents=[common], help="validate the configuration")
 
     return parser
 

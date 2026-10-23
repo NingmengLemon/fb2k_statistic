@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -154,6 +155,67 @@ def test_fingerprint_commands_on_an_empty_database(tmp_path: Path, capsys) -> No
     )
     assert duplicate_code == 0
     assert json.loads(capsys.readouterr().out) == []
+
+
+def test_backup_create_and_database_check(tmp_path: Path, capsys) -> None:
+    config = write_config(tmp_path, {"database_url": "sqlite:///ops.db"})
+    assert main(["db", "upgrade", "--config", str(config), "--log-level", "ERROR"]) == 0
+    capsys.readouterr()
+
+    backup_code = main(
+        ["backup", "create", "--json", "--config", str(config), "--log-level", "ERROR"]
+    )
+    backup_payload = json.loads(capsys.readouterr().out)
+    assert backup_code == 0
+    assert Path(backup_payload["path"]).is_file()
+    assert backup_payload["retained"] == 1
+
+    check_code = main(["db", "check", "--json", "--config", str(config), "--log-level", "ERROR"])
+    check_payload = json.loads(capsys.readouterr().out)
+    assert check_code == 0
+    assert check_payload["ok"] is True
+    assert check_payload["integrity"] == ["ok"]
+
+    missing = write_config(tmp_path, {"database_url": "sqlite:///missing.db"})
+    assert main(["db", "check", "--config", str(missing), "--log-level", "ERROR"]) == 2
+    assert not (tmp_path / "missing.db").exists()
+
+
+def test_db_upgrade_backs_up_an_older_schema(tmp_path: Path, capsys) -> None:
+    config = write_config(tmp_path, {"database_url": "sqlite:///old.db"})
+    assert main(["db", "upgrade", "--config", str(config), "--log-level", "ERROR"]) == 0
+    capsys.readouterr()
+
+    database = tmp_path / "old.db"
+    with sqlite3.connect(database) as connection:
+        connection.execute("DROP TABLE track_fingerprints")
+        connection.execute("UPDATE schema_version SET version = 4")
+
+    assert main(["db", "upgrade", "--config", str(config), "--log-level", "ERROR"]) == 0
+
+    backups = list((tmp_path / "backups").glob("*.db"))
+    assert len(backups) == 1
+    with sqlite3.connect(backups[0]) as connection:
+        assert connection.execute("select version from schema_version").fetchone()[0] == 4
+    assert "schema version: 5" in capsys.readouterr().out
+
+
+def test_config_init_and_check(tmp_path: Path, capsys) -> None:
+    target = tmp_path / "new.json"
+
+    code = main(["config", "init", "--config", str(target), "--log-level", "ERROR"])
+    assert code == 0
+    payload = json.loads(target.read_text(encoding="utf-8"))
+    assert payload["password"] is None
+    assert payload["username"] is None
+    assert payload["api_root"]
+    capsys.readouterr()
+
+    assert main(["config", "check", "--config", str(target), "--log-level", "ERROR"]) == 0
+    assert "valid" in capsys.readouterr().out
+
+    assert main(["config", "init", "--config", str(target), "--log-level", "ERROR"]) == 2
+    assert main(["config", "init", "--force", "--config", str(target), "--log-level", "ERROR"]) == 0
 
 
 def test_config_show_redacts_credentials(tmp_path: Path, capsys) -> None:

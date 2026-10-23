@@ -52,6 +52,7 @@ Copy-Item config.example.json config.json
 | `fpcalc_path` | `fpcalc` | `fpcalc` 可执行文件，可写绝对路径 |
 | `fingerprint_length` | `120` | 指纹分析的前 N 秒，改变它等于换算法 |
 | `fingerprint_timeout` | `30.0` | 单次指纹计算的超时秒数 |
+| `backup_keep` | `7` | 保留的备份份数，迁移前自动备份也用它 |
 | `checkpoint_interval` | `30.0` | 会话日志的刷新间隔，决定进程被杀或断电时最多丢多少秒 |
 | `heartbeat_interval` | `30.0` | 心跳文件刷新间隔，`status` 据此判断进程是否在跑 |
 | `retry_interval` / `max_retry_interval` | `2.0` / `60.0` | 重连退避 |
@@ -84,6 +85,10 @@ uv run fb2k-statistic library check              # 对比记录与文件标签�
 uv run fb2k-statistic fingerprint scan --limit 50
 uv run fb2k-statistic fingerprint duplicates --json
 uv run fb2k-statistic export --since 2026-01-01 --output plays.jsonl
+uv run fb2k-statistic backup create --keep 7
+uv run fb2k-statistic db check
+uv run fb2k-statistic config init --config config.json
+uv run fb2k-statistic config check
 uv run fb2k-statistic config show                # 打印生效配置，凭据打码
 uv run fb2k-statistic stop                       # 通知正在运行的采集器落盘退出
 uv run fb2k-statistic db upgrade                 # 应用结构迁移
@@ -173,6 +178,20 @@ uv run fb2k-statistic fingerprint duplicates --json
 - 每 20 条提交一次，中断后重跑会从断点继续；失败的路径进入报告，不中断整批，`--strict` 让有失败时退出码非 0
 - `duplicates` 只列指纹完全相同、时长差在容差内的组，合并仍要人工执行 `identity merge`
 - 只做精确匹配，不做近似匹配；全程调用本地 `fpcalc`，不发起网络请求
+
+## 运维
+
+```powershell
+uv run fb2k-statistic backup create
+uv run fb2k-statistic db check
+uv run fb2k-statistic config init
+```
+
+- `backup create` 用 SQLite 在线备份 API 写一致性快照，默认放在数据库旁的 `backups/`，文件名带 UTC 时间戳；写完后跑 `integrity_check` 并确认表结构，失败会删掉半成品
+- `backup_keep` 控制保留份数，默认 7；采集器启动或 `db upgrade` 发现结构版本落后时，会先自动备份再迁移，备份失败则中止迁移
+- `db check` 跑 `integrity_check` 与 `foreign_key_check`，有问题时退出码为 1；`--json` 输出机器可读结果
+- `config init` 写一份带默认值的配置，已存在时拒绝覆盖，`--force` 才覆盖；`config check` 只验证当前配置能否加载
+- 采集器启动时在日志里打印横幅：版本、配置路径、数据库路径、API 根，不打印凭据
 
 ## 开机自启
 

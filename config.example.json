@@ -12,6 +12,7 @@
   "fpcalc_path": "fpcalc",
   "fingerprint_length": 120,
   "fingerprint_timeout": 30.0,
+  "backup_keep": 7,
   "checkpoint_interval": 30.0,
   "heartbeat_interval": 30.0,
   "retry_interval": 2.0,

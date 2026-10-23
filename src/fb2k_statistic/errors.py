@@ -29,3 +29,7 @@ class MaintenanceError(Fb2kStatisticError):
 
 class LockError(Fb2kStatisticError):
     """Another collector instance already owns the database."""
+
+
+class BackupError(Fb2kStatisticError):
+    """A consistent database backup could not be created or verified."""

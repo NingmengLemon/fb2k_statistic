@@ -4,7 +4,7 @@
 
 ## 现状
 
-- 版本 0.9.0，数据库结构版本 5，231 个测试，CI 覆盖 Ubuntu 与 Windows
+- 版本 0.10.0，数据库结构版本 5，242 个测试，CI 覆盖 Ubuntu 与 Windows
 - 数据规模：10,614 条曲目、44,811 条片段、约 2,271 小时
 - 标识模型：路径优先，元数据回退，旧库 ID 作为追溯别名
 - 运行方式：pythonw 自启，文件日志轮转，单实例锁，`stop` 文件停止
@@ -16,22 +16,18 @@
 - 曲库直读：`library` extra 用 tinytag 在开播时读文件标签，文件值优先、空值保留播放器值，并记录 `metadata_source` 与 `metadata_mismatch`；`library check` 对比记录与文件
 - 导出契约：`export` 输出固定字段的 JSONL 或 JSON，优先使用播放快照、旧片段回退到当前元数据，支持 `--since`、`--until` 与 `schema_version`
 - 本地指纹：`fingerprint scan` 调用本地 `fpcalc`，按曲目与算法保存精确指纹，文件未变时跳过；`fingerprint duplicates` 按时长容差输出重复组，供人工执行 `identity merge`
-- 已知缺口：近似指纹匹配未实现，只做精确匹配
+- 运维：`backup create` 用在线备份 API 写一致性快照并按 `backup_keep` 保留，迁移前自动备份；`db check` 校验完整性与外键；`config init/check`；采集器启动日志的横幅不含凭据
+- 已知缺口：近似指纹匹配未实现；播放列表上下文尚未记录
 
 ## 优先级
 
 | 编号 | 事项 | 优先级 | 估计 | 验收标准 |
 | --- | --- | --- | --- | --- |
-| R9 | 运维小项 | P3 | 零碎 | 在线备份、启动横幅、`db check`、`config init` |
+| R10 | 播放列表上下文 | P3 | 零碎 | 片段能回答来自哪个播放列表的哪一项 |
 
-## R9 运维小项
+## R10 播放列表上下文
 
-- 在线备份：SQLite backup API 做一致性快照，保留 N 份，迁移前自动备份
-- 启动横幅：版本、配置路径、数据库路径、API 根，不打印凭据
-- `db check`：`integrity_check` 与 `foreign_key_check`
-- 片段记录 `playlist_id` / `playlist_index` 作为会话上下文
-- `config init`、`config check`
-- pre-commit 与 Dependabot
+beefweb 的 `activeItem` 已带 `playlistId` 与 `playlistIndex`。在 `play_segments` 与 `play_sessions` 记录这两个值，随快照写入并在恢复时保留，供推荐侧的会话共现分析；导出契约暂不增加字段。
 
 ## 暂不做
 

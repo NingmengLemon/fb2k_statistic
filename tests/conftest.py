@@ -18,6 +18,11 @@ def db_path(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
+def database_url(db_path: Path) -> str:
+    return f"sqlite:///{db_path}"
+
+
+@pytest.fixture
 def engine(db_path: Path) -> Iterator[Engine]:
     created = create_db_engine(f"sqlite:///{db_path}")
     upgrade_schema(created)
