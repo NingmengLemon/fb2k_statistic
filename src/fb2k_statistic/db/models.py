@@ -1,0 +1,69 @@
+"""SQLAlchemy models for playback history."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import DateTime, Float, ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+from fb2k_statistic.utils.time import utcnow
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Track(Base):
+    __tablename__ = "tracks"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    artists: Mapped[str] = mapped_column(String(1024), nullable=False, default="")
+    album: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    length_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+    identities: Mapped[list[TrackIdentity]] = relationship(
+        back_populates="track", cascade="all, delete-orphan"
+    )
+    segments: Mapped[list[PlaySegment]] = relationship(
+        back_populates="track", cascade="all, delete-orphan"
+    )
+
+
+class TrackIdentity(Base):
+    __tablename__ = "track_identities"
+    __table_args__ = (UniqueConstraint("kind", "value", name="uq_track_identity"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    track_id: Mapped[str] = mapped_column(
+        ForeignKey("tracks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    value: Mapped[str] = mapped_column(String(2048), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+    track: Mapped[Track] = relationship(back_populates="identities")
+
+
+class PlaySegment(Base):
+    __tablename__ = "play_segments"
+    __table_args__ = (Index("ix_play_segments_track_started", "track_id", "started_at"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    track_id: Mapped[str] = mapped_column(
+        ForeignKey("tracks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    listened_seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    start_position: Mapped[float | None] = mapped_column(Float, nullable=True)
+    end_position: Mapped[float | None] = mapped_column(Float, nullable=True)
+    end_reason: Mapped[str] = mapped_column(String(16), nullable=False)
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="collector")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+    track: Mapped[Track] = relationship(back_populates="segments")

@@ -1,3 +1,111 @@
 # fb2k statistic
 
-基于 [beefweb](https://github.com/hyperblast/beefweb) 插件提供的接口的播放统计器
+基于 [beefweb](https://github.com/hyperblast/beefweb) 插件的 foobar2000 播放统计器。订阅播放器状态流，把连续收听拆成片段记录到 SQLite。
+
+## 特性
+
+- 以文件路径为主键识别曲目，改标签不会把历史拆散，路径失效时回退到元数据
+- 每段记录开始时间、收听秒数、起止位置与结束原因
+- 断线自动重连，指数退避，收到 SIGINT / SIGTERM 时先落盘再退出
+- 旧版 `fb2k_statistic` 数据库可迁移，旧 ID 保留为别名
+- 配置严格校验，未知键直接报错，密码不会出现在日志里
+
+## 要求
+
+- Python 3.12 及以上
+- [uv](https://docs.astral.sh/uv/)
+- foobar2000 与 beefweb 插件（默认监听 `127.0.0.1:8880`）
+
+## 安装
+
+```powershell
+uv sync
+```
+
+## 配置
+
+```powershell
+Copy-Item config.example.json config.json
+```
+
+然后在 `config.json` 填入 beefweb 的地址与凭据。
+
+| 键 | 默认值 | 说明 |
+| --- | --- | --- |
+| `api_root` | `http://127.0.0.1:8880/api` | beefweb API 根地址 |
+| `username` / `password` | 空 | HTTP Basic 凭据，可留空 |
+| `database_url` | `sqlite:///fb2k_playback_statistic.db` | 相对路径按配置文件所在目录解析 |
+| `artist_delimiters` | `["/", ","]` | 多艺人字段的分隔符 |
+| `preserved_artists` | `["Leo/need"]` | 名字里含分隔符、不应被拆开的艺人 |
+| `artist_join` | `"|"` | 数据库中多艺人的连接符 |
+| `record_threshold` | `0.0` | 小于该秒数的片段不写库 |
+| `retry_interval` / `max_retry_interval` | `2.0` / `60.0` | 重连退避 |
+| `request_timeout` | `10.0` | 单次请求超时 |
+| `log_level` / `log_file` | `INFO` / 空 | 日志设置 |
+
+优先级从高到低：命令行参数、环境变量（`FB2K_` 前缀）、`.env`、`config.json`。例如 `FB2K_LOG_LEVEL=DEBUG` 可以临时打开调试日志。
+
+旧版的 `fb2k_artist_delimiters` 与 `database_artist_delimiter` 仍被接受，`columns_as_id` 与 `record_threshold` 不再被静默忽略：前者已废弃，后者现在真的生效。
+
+## 使用
+
+```powershell
+uv run fb2k-statistic run
+```
+
+其他命令：
+
+```powershell
+uv run fb2k-statistic inspect                    # 打印当前曲目与解析结果，不写库
+uv run fb2k-statistic config show                # 打印生效配置，密码打码
+uv run fb2k-statistic db upgrade                 # 应用结构迁移
+uv run fb2k-statistic db version
+uv run fb2k-statistic run --run-for 30           # 跑 30 秒后退出，用于冒烟测试
+```
+
+## 数据模型
+
+```
+tracks(id, title, artists, album, length_seconds, created_at, updated_at)
+track_identities(track_id, kind, value)   # kind: path / metadata / legacy
+play_segments(track_id, started_at, listened_seconds, start_position,
+              end_position, end_reason, source, created_at)
+```
+
+- `kind=path` 是首选标识，值经过反斜杠折叠、大小写归一
+- `kind=metadata` 是标题与艺人集合的规范化 JSON，用于流媒体与无路径场景
+- `kind=legacy` 保存旧库的 `music_id`，便于追溯与增量导入
+
+片段在暂停、切歌、停止、断线、进程退出时结束。暂停会切分成两段，合并会话是下游分析的事，原始观测保持原样。退出前会再请求一次播放器状态，避免终点位置停留在最后一条推送的时刻。
+
+## 从旧版迁移
+
+迁移会重建曲目标识，把 title 与艺人集合相同的旧条目合并，并保留旧 ID。先备份数据库，再执行：
+
+```powershell
+uv run fb2k-statistic migrate-legacy `
+  --source fb2k_playback_statistic.db `
+  --report migration-report.json
+```
+
+目标库已有数据时会拒绝执行，确认要覆盖时加 `--force`。迁移结束会校验条目数、片段数、总时长与首尾时间，任何一项对不上都会报错退出。
+
+旧版的 `musicitem.duration` 实际是首次收听的时长而不是曲目长度，迁移不会沿用；曲目长度在下一次播放该曲目时由 beefweb 补齐。
+
+## 开发
+
+```powershell
+uv run ruff check src tests
+uv run ruff format --check src tests
+uv run ty check
+uv run pytest
+```
+
+数据库结构版本记录在 `schema_version` 表，迁移列表在 `src/fb2k_statistic/db/migrations.py`。
+
+## 说明
+
+- 时间统一存为 UTC 的无时区 datetime，SQLite 不保留时区信息
+- SQLite 开启 WAL、外键与 5 秒忙等待，便于采集器写入时其他进程只读
+- 本程序只读 beefweb，不修改 foobar2000 的任何配置
+- `config.json`、数据库与 `backups/` 都在 `.gitignore` 内

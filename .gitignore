@@ -180,3 +180,9 @@ fb2kstat.lock
 *.build
 *.onefile-build
 *.db
+
+# local runtime data
+/backups/
+*.db-wal
+*.db-shm
+/fb2kstat.log

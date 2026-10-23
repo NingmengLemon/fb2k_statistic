@@ -1,0 +1,115 @@
+"""Turn player snapshots into listening segments.
+
+The tracker is pure logic: it receives observations and returns completed
+segments. No I/O happens here, which makes the state machine easy to test.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+
+from fb2k_statistic.domain import (
+    CompletedSegment,
+    PlaybackSnapshot,
+    PlaybackState,
+    SegmentEndReason,
+    TrackKey,
+    TrackMetadata,
+)
+from fb2k_statistic.utils.time import utcnow
+
+
+@dataclass(slots=True)
+class _OpenSegment:
+    key: TrackKey
+    metadata: TrackMetadata
+    started_at: datetime
+    start_position: float
+    last_monotonic: float
+    last_position: float
+    last_state: PlaybackState
+    listened: float = 0.0
+
+
+class PlaybackTracker:
+    """Accumulate listening time and close a segment on pause, switch or stop."""
+
+    def __init__(
+        self,
+        *,
+        monotonic_fn: Callable[[], float] = time.monotonic,
+        now_fn: Callable[[], datetime] = utcnow,
+    ) -> None:
+        self._monotonic = monotonic_fn
+        self._now = now_fn
+        self._open: _OpenSegment | None = None
+
+    @property
+    def has_open_segment(self) -> bool:
+        return self._open is not None
+
+    def handle(self, snapshot: PlaybackSnapshot) -> list[CompletedSegment]:
+        completed: list[CompletedSegment] = []
+        metadata = snapshot.metadata
+        key = metadata.play_key if metadata is not None else None
+
+        if self._open is not None:
+            self._accumulate(snapshot.monotonic)
+            if key != self._open.key:
+                completed.append(self._close("stop" if key is None else "switch"))
+
+        if self._open is None:
+            if key is not None and snapshot.state == "playing":
+                assert metadata is not None
+                self._open = _OpenSegment(
+                    key=key,
+                    metadata=metadata,
+                    started_at=snapshot.wall_time,
+                    start_position=snapshot.position,
+                    last_monotonic=snapshot.monotonic,
+                    last_position=snapshot.position,
+                    last_state="playing",
+                )
+            return completed
+
+        segment = self._open
+        segment.last_monotonic = snapshot.monotonic
+        segment.last_position = snapshot.position
+        if metadata is not None:
+            segment.metadata = metadata
+
+        if snapshot.state == "paused":
+            completed.append(self._close("pause"))
+        elif snapshot.state == "stopped":
+            completed.append(self._close("stop"))
+        else:
+            segment.last_state = "playing"
+
+        return completed
+
+    def flush(self, reason: SegmentEndReason) -> list[CompletedSegment]:
+        if self._open is None:
+            return []
+        self._accumulate(self._monotonic())
+        return [self._close(reason)]
+
+    def _accumulate(self, monotonic: float) -> None:
+        segment = self._open
+        if segment is not None and segment.last_state == "playing":
+            segment.listened += max(0.0, monotonic - segment.last_monotonic)
+
+    def _close(self, reason: SegmentEndReason) -> CompletedSegment:
+        segment = self._open
+        assert segment is not None
+        self._open = None
+        return CompletedSegment(
+            metadata=segment.metadata,
+            started_at=segment.started_at,
+            listened_seconds=max(0.0, segment.listened),
+            start_position=segment.start_position,
+            end_position=segment.last_position,
+            end_reason=reason,
+        )

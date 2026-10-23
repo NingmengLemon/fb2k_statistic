@@ -1,0 +1,214 @@
+"""Command line entry point."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from fb2k_statistic.beefweb import BeefwebClient
+from fb2k_statistic.collector.service import COLUMNS, CollectorService, snapshot_from_player
+from fb2k_statistic.config import Settings, load_settings
+from fb2k_statistic.db.engine import create_db_engine, create_session_factory
+from fb2k_statistic.db.migrate_legacy import migrate_legacy
+from fb2k_statistic.db.migrations import current_schema_version, upgrade_schema
+from fb2k_statistic.errors import ConfigError, Fb2kStatisticError
+from fb2k_statistic.logging_setup import configure_logging
+
+logger = logging.getLogger(__name__)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return dispatch(args)
+    except Fb2kStatisticError as exc:
+        logger.error("%s", exc)
+        return 2
+    except ValidationError as exc:
+        print(f"invalid configuration:\n{exc}", file=sys.stderr)
+        return 2
+
+
+def dispatch(args: argparse.Namespace) -> int:
+    settings = load_and_configure(args)
+    match args.command:
+        case "run":
+            return command_run(args, settings)
+        case "inspect":
+            return command_inspect(settings)
+        case "migrate-legacy":
+            return command_migrate(args, settings)
+        case "db":
+            return command_db(args, settings)
+        case "config":
+            return command_config(args, settings)
+        case _:  # pragma: no cover - argparse enforces the choices
+            raise ConfigError(f"unknown command: {args.command}")
+
+
+def load_and_configure(args: argparse.Namespace) -> Settings:
+    config_path: Path | None = args.config
+    if config_path is not None and not config_path.exists():
+        raise ConfigError(f"config file not found: {config_path}")
+
+    settings = load_settings(config_path)
+    level = args.log_level or settings.log_level
+    log_file = args.log_file or (Path(settings.log_file) if settings.log_file else None)
+    configure_logging(level, log_file)
+    return settings
+
+
+def command_run(args: argparse.Namespace, settings: Settings) -> int:
+    engine = create_db_engine(settings.resolve_database_url(args.config))
+    upgrade_schema(engine)
+    session_factory = create_session_factory(engine)
+    client = BeefwebClient(
+        settings.api_root,
+        username=settings.username,
+        password=settings.password_value,
+        request_timeout=settings.request_timeout,
+    )
+    service = CollectorService(settings, session_factory, client)
+    logger.info("collecting from %s", settings.api_root)
+    try:
+        if args.run_for is not None:
+            asyncio.run(asyncio.wait_for(service.run(), timeout=args.run_for))
+        else:
+            asyncio.run(service.run())
+    except TimeoutError:
+        logger.info("run finished after %.1f seconds", args.run_for)
+    except KeyboardInterrupt:
+        logger.info("interrupted")
+    return 0
+
+
+def command_inspect(settings: Settings) -> int:
+    payload = asyncio.run(_inspect(settings))
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0
+
+
+async def _inspect(settings: Settings) -> dict[str, object]:
+    async with BeefwebClient(
+        settings.api_root,
+        username=settings.username,
+        password=settings.password_value,
+        request_timeout=settings.request_timeout,
+    ) as client:
+        player = await client.get_player(COLUMNS)
+
+    snapshot = snapshot_from_player(player, settings)
+    payload: dict[str, object] = {
+        "state": snapshot.state,
+        "position_seconds": round(snapshot.position, 3),
+        "duration_seconds": round(snapshot.duration, 3),
+    }
+    if snapshot.metadata is not None:
+        metadata = snapshot.metadata
+        payload["track"] = {
+            "title": metadata.title,
+            "artists": list(metadata.artists),
+            "album": metadata.album,
+            "length_seconds": metadata.length_seconds,
+            "path": metadata.path,
+            "metadata_key": metadata.metadata_key.value,
+            "path_key": metadata.path_key.value if metadata.path_key else None,
+        }
+    return payload
+
+
+def command_migrate(args: argparse.Namespace, settings: Settings) -> int:
+    engine = create_db_engine(settings.resolve_database_url(args.config))
+    upgrade_schema(engine)
+    report = migrate_legacy(args.source, engine, force=args.force)
+    rendered = report.to_json()
+    print(rendered)
+    if args.report is not None:
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(rendered + "\n", encoding="utf-8")
+    return 0
+
+
+def command_db(args: argparse.Namespace, settings: Settings) -> int:
+    engine = create_db_engine(settings.resolve_database_url(args.config))
+    if args.db_action == "upgrade":
+        version = upgrade_schema(engine)
+        print(f"schema version: {version}")
+    else:
+        print(f"schema version: {current_schema_version(engine)}")
+    return 0
+
+
+def command_config(args: argparse.Namespace, settings: Settings) -> int:
+    if args.config_action != "show":
+        raise ConfigError(f"unknown config action: {args.config_action}")
+    payload = settings.model_dump(mode="json", exclude={"password"})
+    payload["password"] = "***" if settings.password else None
+    payload["resolved_database_url"] = settings.resolve_database_url(args.config)
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="fb2k-statistic",
+        description="Record foobar2000 playback statistics through the beefweb plugin.",
+    )
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--config", type=Path, default=None, help="path to config.json")
+    common.add_argument(
+        "--log-level",
+        default=None,
+        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+        help="override the configured log level",
+    )
+    common.add_argument("--log-file", type=Path, default=None, help="write logs to a file")
+
+    commands = parser.add_subparsers(dest="command", required=True)
+    run_parser = commands.add_parser(
+        "run", parents=[common], help="collect playback statistics until stopped"
+    )
+    run_parser.add_argument(
+        "--run-for",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help="stop automatically after this many seconds (smoke tests)",
+    )
+    commands.add_parser("inspect", parents=[common], help="print the current player state once")
+
+    migrate = commands.add_parser(
+        "migrate-legacy", parents=[common], help="import the legacy SQLite database"
+    )
+    migrate.add_argument("--source", type=Path, required=True, help="legacy database path")
+    migrate.add_argument("--force", action="store_true", help="replace existing target data")
+    migrate.add_argument("--report", type=Path, default=None, help="write the report as JSON")
+
+    database = commands.add_parser("db", help="database maintenance")
+    database_commands = database.add_subparsers(dest="db_action", required=True)
+    database_commands.add_parser(
+        "upgrade", parents=[common], help="apply pending schema migrations"
+    )
+    database_commands.add_parser(
+        "version", parents=[common], help="print the current schema version"
+    )
+
+    config = commands.add_parser("config", help="configuration helpers")
+    config_commands = config.add_subparsers(dest="config_action", required=True)
+    config_commands.add_parser(
+        "show", parents=[common], help="print the effective configuration, redacted"
+    )
+
+    return parser
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

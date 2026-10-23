@@ -1,0 +1,15 @@
+{
+  "api_root": "http://127.0.0.1:8880/api",
+  "username": null,
+  "password": null,
+  "database_url": "sqlite:///fb2k_playback_statistic.db",
+  "artist_delimiters": ["/", ","],
+  "preserved_artists": [],
+  "artist_join": "|",
+  "record_threshold": 0.0,
+  "retry_interval": 2.0,
+  "max_retry_interval": 60.0,
+  "request_timeout": 10.0,
+  "log_level": "INFO",
+  "log_file": null
+}
