@@ -10,6 +10,8 @@
 - 旧版 `fb2k_statistic` 数据库可迁移，旧 ID 保留为可追溯的标识
 - 配置严格校验，未知键直接报错，凭据不会出现在日志与 `config show` 中
 
+路线图与后续设计见 [docs/roadmap.md](docs/roadmap.md)。
+
 ## 要求
 
 - Python 3.12 及以上
