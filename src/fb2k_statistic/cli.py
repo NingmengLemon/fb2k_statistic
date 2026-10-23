@@ -37,6 +37,12 @@ from fb2k_statistic.export import (
     write_json_array,
     write_jsonl,
 )
+from fb2k_statistic.fingerprint import (
+    FpcalcRunner,
+    find_duplicate_groups,
+    render_groups,
+    scan_library,
+)
 from fb2k_statistic.library import LibraryReader
 from fb2k_statistic.library.check import check_library
 from fb2k_statistic.logging_setup import configure_logging
@@ -84,6 +90,8 @@ def dispatch(args: argparse.Namespace) -> int:
             return command_library(args, settings)
         case "export":
             return command_export(args, settings)
+        case "fingerprint":
+            return command_fingerprint(args, settings)
         case "migrate-legacy":
             return command_migrate(args, settings)
         case "db":
@@ -327,8 +335,8 @@ def command_library(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def command_export(args: argparse.Namespace, settings: Settings) -> int:
-    since = _parse_export_time(args.since)
-    until = _parse_export_time(args.until)
+    since = _parse_time_arg(args.since)
+    until = _parse_time_arg(args.until)
     if since is not None and until is not None and since >= until:
         raise ConfigError("--since must be earlier than --until")
     if args.output is None and sys.stdout is None:
@@ -362,7 +370,64 @@ def command_export(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
-def _parse_export_time(value: str | None) -> datetime | None:
+def command_fingerprint(args: argparse.Namespace, settings: Settings) -> int:
+    runner = FpcalcRunner(
+        settings.fpcalc_path,
+        length=settings.fingerprint_length,
+        timeout=settings.fingerprint_timeout,
+    )
+    if not runner.available():
+        raise ConfigError(
+            f"fpcalc was not found: {settings.fpcalc_path}; install Chromaprint or set fpcalc_path"
+        )
+
+    database_url = settings.resolve_database_url(args.config)
+    engine = create_db_engine(database_url)
+    try:
+        version = current_schema_version(engine)
+        if version < 5:
+            raise MaintenanceError(
+                f"database schema {version} has no fingerprint table; run `db upgrade`"
+            )
+        if args.fingerprint_action == "scan":
+            since = _parse_time_arg(args.since)
+            report = scan_library(
+                create_session_factory(engine),
+                runner,
+                since=since,
+                limit=args.limit,
+                force=args.force,
+                dry_run=args.dry_run,
+            )
+            if args.json:
+                print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+            else:
+                print(report.render())
+            return 1 if args.strict and report.failed else 0
+        if args.fingerprint_action == "duplicates":
+            groups = find_duplicate_groups(
+                create_session_factory(engine),
+                algorithm=runner.algorithm,
+                duration_tolerance=args.duration_tolerance,
+                artist_join=settings.artist_join,
+            )
+            if args.json:
+                print(
+                    json.dumps(
+                        [group.to_dict() for group in groups],
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                )
+            else:
+                print(render_groups(groups))
+            return 0
+    finally:
+        engine.dispose()
+    raise ConfigError(f"unknown fingerprint action: {args.fingerprint_action}")
+
+
+def _parse_time_arg(value: str | None) -> datetime | None:
     if value is None:
         return None
     try:
@@ -465,6 +530,13 @@ def command_config(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return number
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="fb2k-statistic",
@@ -546,6 +618,34 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--until", default=None, metavar="ISO", help="exclusive end, UTC")
     export.add_argument("--format", choices=["jsonl", "json"], default="jsonl")
     export.add_argument("--output", type=Path, default=None, help="write to a file")
+
+    fingerprint = commands.add_parser("fingerprint", help="local Chromaprint fingerprints")
+    fingerprint_commands = fingerprint.add_subparsers(dest="fingerprint_action", required=True)
+    fp_scan = fingerprint_commands.add_parser(
+        "scan", parents=[common], help="fingerprint local files in batches"
+    )
+    fp_scan.add_argument(
+        "--limit", type=_positive_int, default=None, metavar="N", help="scan at most N tracks"
+    )
+    fp_scan.add_argument("--since", default=None, metavar="ISO", help="only tracks played since")
+    fp_scan.add_argument(
+        "--force", action="store_true", help="rescan even when the file is unchanged"
+    )
+    fp_scan.add_argument("--dry-run", action="store_true", help="report without reading files")
+    fp_scan.add_argument("--strict", action="store_true", help="exit 1 when any file fails")
+    fp_scan.add_argument("--json", action="store_true", help="print machine-readable JSON")
+
+    fp_duplicates = fingerprint_commands.add_parser(
+        "duplicates", parents=[common], help="list tracks with identical fingerprints"
+    )
+    fp_duplicates.add_argument(
+        "--duration-tolerance",
+        type=float,
+        default=2.0,
+        metavar="SECONDS",
+        help="maximum duration spread inside a group",
+    )
+    fp_duplicates.add_argument("--json", action="store_true", help="print machine-readable JSON")
 
     migrate = commands.add_parser(
         "migrate-legacy", parents=[common], help="import the legacy SQLite database"

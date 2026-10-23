@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -105,6 +106,56 @@ def test_export_rejects_an_invalid_since(tmp_path: Path, capsys) -> None:
     assert "invalid timestamp" in capsys.readouterr().err
 
 
+def test_fingerprint_scan_reports_a_missing_fpcalc(tmp_path: Path, capsys) -> None:
+    config = write_config(
+        tmp_path,
+        {
+            "database_url": "sqlite:///fingerprint.db",
+            "fpcalc_path": "fb2k-statistic-no-such-fpcalc",
+        },
+    )
+
+    code = main(["fingerprint", "scan", "--config", str(config), "--log-level", "ERROR"])
+
+    assert code == 2
+    assert "fpcalc was not found" in capsys.readouterr().err
+
+
+def test_fingerprint_commands_on_an_empty_database(tmp_path: Path, capsys) -> None:
+    config = write_config(
+        tmp_path,
+        {
+            "database_url": "sqlite:///fingerprint.db",
+            "fpcalc_path": sys.executable,
+        },
+    )
+    assert main(["db", "upgrade", "--config", str(config), "--log-level", "ERROR"]) == 0
+    capsys.readouterr()
+
+    scan_code = main(
+        [
+            "fingerprint",
+            "scan",
+            "--dry-run",
+            "--json",
+            "--config",
+            str(config),
+            "--log-level",
+            "ERROR",
+        ]
+    )
+    scan_payload = json.loads(capsys.readouterr().out)
+    assert scan_code == 0
+    assert scan_payload["scanned"] == 0
+    assert scan_payload["failed"] == []
+
+    duplicate_code = main(
+        ["fingerprint", "duplicates", "--json", "--config", str(config), "--log-level", "ERROR"]
+    )
+    assert duplicate_code == 0
+    assert json.loads(capsys.readouterr().out) == []
+
+
 def test_config_show_redacts_credentials(tmp_path: Path, capsys) -> None:
     config = write_config(
         tmp_path,
@@ -142,7 +193,7 @@ def test_db_upgrade_creates_schema(tmp_path: Path, capsys) -> None:
     assert (tmp_path / "fresh.db").exists()
 
     assert main(["db", "version", "--config", str(config), "--log-level", "ERROR"]) == 0
-    assert "schema version: 4" in capsys.readouterr().out
+    assert "schema version: 5" in capsys.readouterr().out
 
 
 def test_stop_command_writes_stop_file(tmp_path: Path) -> None:

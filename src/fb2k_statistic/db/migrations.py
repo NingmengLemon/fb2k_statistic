@@ -12,7 +12,7 @@ from typing import cast
 
 from sqlalchemy import Connection, Engine, Table, inspect
 
-from fb2k_statistic.db.models import Base, PlaySession
+from fb2k_statistic.db.models import Base, PlaySession, TrackFingerprint
 from fb2k_statistic.errors import MigrationError
 
 logger = logging.getLogger(__name__)
@@ -64,11 +64,17 @@ def _apply_v4(connection: Connection) -> None:
     _add_missing_columns(connection, "play_sessions", columns)
 
 
+def _apply_v5(connection: Connection) -> None:
+    table = cast(Table, TrackFingerprint.__table__)
+    table.create(bind=connection, checkfirst=True)
+
+
 MIGRATIONS: tuple[tuple[int, Callable[[Connection], None]], ...] = (
     (1, _apply_v1),
     (2, _apply_v2),
     (3, _apply_v3),
     (4, _apply_v4),
+    (5, _apply_v5),
 )
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 

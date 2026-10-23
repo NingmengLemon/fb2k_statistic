@@ -9,6 +9,7 @@
 - 片段保存播放当时的元数据快照，重打标签不会改写历史；快照带完成度与 seek 标记
 - `identity` 命令可以查重复曲目、批量改路径前缀、合并曲目并重挂片段
 - 可选直读曲库标签，补齐缺字段并校准播放元数据；`library check` 对比记录与文件
+- 可选的本地 Chromaprint 指纹扫描，按相同指纹列出重复曲目，全程不联网
 - 正在播放的片段每 30 秒写入会话日志，硬杀或断电后重启会恢复为 `recovered` 片段
 - 断线自动重连，指数退避；控制台 Ctrl+C 或 `stop` 命令会先落盘再退出
 - `status` 查看运行状态与今日播放量，`doctor` 依次检查配置、日志、数据库与 beefweb
@@ -48,6 +49,9 @@ Copy-Item config.example.json config.json
 | `record_threshold` | `0.0` | 小于该秒数的片段不写库 |
 | `library_roots` | `[]` | 允许直读的目录白名单，空表示不限制 |
 | `library_timeout` | `2.0` | 单次读标签的超时秒数 |
+| `fpcalc_path` | `fpcalc` | `fpcalc` 可执行文件，可写绝对路径 |
+| `fingerprint_length` | `120` | 指纹分析的前 N 秒，改变它等于换算法 |
+| `fingerprint_timeout` | `30.0` | 单次指纹计算的超时秒数 |
 | `checkpoint_interval` | `30.0` | 会话日志的刷新间隔，决定进程被杀或断电时最多丢多少秒 |
 | `heartbeat_interval` | `30.0` | 心跳文件刷新间隔，`status` 据此判断进程是否在跑 |
 | `retry_interval` / `max_retry_interval` | `2.0` / `60.0` | 重连退避 |
@@ -77,6 +81,8 @@ uv run fb2k-statistic identity conflicts         # 重复曲目、非规范路�
 uv run fb2k-statistic identity relocate --old D:/Music --new E:/Music --dry-run
 uv run fb2k-statistic identity merge <source> <target> --dry-run
 uv run fb2k-statistic library check              # 对比记录与文件标签，默认抽查 200 条
+uv run fb2k-statistic fingerprint scan --limit 50
+uv run fb2k-statistic fingerprint duplicates --json
 uv run fb2k-statistic export --since 2026-01-01 --output plays.jsonl
 uv run fb2k-statistic config show                # 打印生效配置，凭据打码
 uv run fb2k-statistic stop                       # 通知正在运行的采集器落盘退出
@@ -152,6 +158,22 @@ uv run fb2k-statistic export --since 2026-10-01 --until 2026-11-01 --format json
 
 字段值优先取片段里的播放快照，旧片段没有快照时回退到当前曲目元数据。导出是流式只读查询，采集器运行时也可以执行。
 
+## 本地指纹
+
+Chromaprint 的 `fpcalc` 需要单独安装并放进 PATH，或用 `fpcalc_path` 指向它：
+
+```powershell
+uv run fb2k-statistic fingerprint scan --limit 50
+uv run fb2k-statistic fingerprint scan --since 2026-10-01
+uv run fb2k-statistic fingerprint duplicates --json
+```
+
+- 默认只分析文件前 120 秒，`fingerprint_length` 可改；改变长度等于换一种算法，旧指纹不会被误用
+- 每个曲目和算法只存一行，文件 mtime 与大小都没变时跳过；`--force` 强制重扫
+- 每 20 条提交一次，中断后重跑会从断点继续；失败的路径进入报告，不中断整批，`--strict` 让有失败时退出码非 0
+- `duplicates` 只列指纹完全相同、时长差在容差内的组，合并仍要人工执行 `identity merge`
+- 只做精确匹配，不做近似匹配；全程调用本地 `fpcalc`，不发起网络请求
+
 ## 开机自启
 
 [`start.cmd`](start.cmd) 是自启入口。把它的快捷方式放进启动文件夹（`shell:startup`）即可。
@@ -177,6 +199,8 @@ play_sessions(id, track_id, started_at, start_position, listened_seconds,
               last_position, last_seen, title_at_play, artists_at_play,
               album_at_play, length_at_play, path_at_play, seeked,
               metadata_source, metadata_mismatch, created_at)
+track_fingerprints(track_id, algorithm, fingerprint, duration_seconds, path,
+                   file_mtime_ns, file_size, created_at)
 ```
 
 - `kind=path` 是首选标识，值经过反斜杠折叠、大小写归一；已知路径永远不会被冲突的元数据顶掉

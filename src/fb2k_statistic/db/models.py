@@ -6,12 +6,14 @@ from datetime import datetime
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     DateTime,
     Float,
     ForeignKey,
     Index,
     String,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -115,6 +117,34 @@ class PlaySession(Base):
     seeked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     metadata_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
     metadata_mismatch: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+    track: Mapped[Track] = relationship()
+
+
+class TrackFingerprint(Base):
+    """One local audio fingerprint per track and algorithm.
+
+    The fingerprint identifies the audio, not the tags, so it survives a
+    retag or a move. ``path`` and the file stat describe the version that was
+    scanned; a later scan replaces the row when the file changed.
+    """
+
+    __tablename__ = "track_fingerprints"
+    __table_args__ = (
+        UniqueConstraint("track_id", "algorithm", name="uq_track_fingerprints_track_algorithm"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    track_id: Mapped[str] = mapped_column(
+        ForeignKey("tracks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    algorithm: Mapped[str] = mapped_column(String(32), nullable=False)
+    fingerprint: Mapped[str] = mapped_column(Text, nullable=False, index=True)
+    duration_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    path: Mapped[str] = mapped_column(String(2048), nullable=False)
+    file_mtime_ns: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    file_size: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
     track: Mapped[Track] = relationship()

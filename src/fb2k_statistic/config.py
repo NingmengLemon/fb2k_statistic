@@ -56,6 +56,10 @@ class Settings(BaseSettings):
     library_roots: list[str] = Field(default_factory=list)
     library_timeout: float = Field(default=2.0, gt=0.0)
 
+    fpcalc_path: str = "fpcalc"
+    fingerprint_length: int = Field(default=120, gt=0)
+    fingerprint_timeout: float = Field(default=30.0, gt=0.0)
+
     retry_interval: float = Field(default=2.0, ge=0.0)
     max_retry_interval: float = Field(default=60.0, ge=1.0)
     request_timeout: float = Field(default=10.0, gt=0.0)
