@@ -7,7 +7,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from fb2k_statistic.db.maintenance import find_conflicts, merge_tracks, relocate_paths
-from fb2k_statistic.db.models import PlaySegment, PlaySession, Track, TrackIdentity
+from fb2k_statistic.db.models import (
+    PlaySegment,
+    PlaySession,
+    Track,
+    TrackFingerprint,
+    TrackIdentity,
+)
 from fb2k_statistic.errors import MaintenanceError
 
 STARTED = datetime(2026, 1, 1, 12, 0, 0)
@@ -244,6 +250,54 @@ def test_merge_moves_segments_identities_and_sessions(
         assert open_session.track_id == target.id
         values = {identity.value for identity in session.scalars(select(TrackIdentity))}
         assert values == {"d:/music/source.flac", "d:/music/target.flac"}
+
+
+def test_merge_moves_fingerprints_and_drops_duplicate_algorithms(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        source = insert_track(session, "a" * 32, "Source")
+        target = insert_track(session, "b" * 32, "Target")
+        add_path(session, source, "D:/Music/source.flac")
+        add_path(session, target, "D:/Music/target.flac")
+        session.add(
+            TrackFingerprint(
+                track_id=source.id,
+                algorithm="chromaprint-120",
+                fingerprint="source-120",
+                path="D:/Music/source.flac",
+            )
+        )
+        session.add(
+            TrackFingerprint(
+                track_id=source.id,
+                algorithm="chromaprint-90",
+                fingerprint="source-90",
+                path="D:/Music/source.flac",
+            )
+        )
+        session.add(
+            TrackFingerprint(
+                track_id=target.id,
+                algorithm="chromaprint-120",
+                fingerprint="target-120",
+                path="D:/Music/target.flac",
+            )
+        )
+        session.commit()
+
+    report = merge_tracks(session_factory, source_selector="a" * 32, target_selector="b" * 32)
+
+    assert report.fingerprints == 2
+    assert report.fingerprints_dropped == 1
+    with session_factory() as session:
+        rows = session.scalars(select(TrackFingerprint)).all()
+        by_algorithm = {row.algorithm: row for row in rows}
+        assert set(by_algorithm) == {"chromaprint-120", "chromaprint-90"}
+        assert by_algorithm["chromaprint-120"].track_id == "b" * 32
+        assert by_algorithm["chromaprint-120"].fingerprint == "target-120"
+        assert by_algorithm["chromaprint-90"].track_id == "b" * 32
+        assert by_algorithm["chromaprint-90"].fingerprint == "source-90"
 
 
 def test_merge_fills_missing_metadata_from_the_source(

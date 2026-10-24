@@ -384,3 +384,29 @@ def test_library_check_json_on_an_empty_database(tmp_path: Path, capsys) -> None
     assert code == 0
     assert payload["checked"] == 0
     assert payload["problems"] == 0
+
+
+def test_identity_commands_refuse_a_missing_database(tmp_path: Path, capsys) -> None:
+    config = write_config(tmp_path, {"database_url": "sqlite:///absent.db"})
+    commands = [
+        ["identity", "conflicts"],
+        ["identity", "relocate", "--old", "D:/Music", "--new", "E:/Music"],
+        ["identity", "merge", "a" * 32, "b" * 32],
+    ]
+
+    for command in commands:
+        code = main([*command, "--config", str(config), "--log-level", "ERROR"])
+
+        assert code == 2
+        assert not (tmp_path / "absent.db").exists()
+        assert "database does not exist" in capsys.readouterr().err
+
+
+def test_library_check_rejects_a_non_positive_limit(tmp_path: Path, capsys) -> None:
+    config = write_config(tmp_path, {"database_url": "sqlite:///library.db"})
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(["library", "check", "--limit", "0", "--config", str(config), "--log-level", "ERROR"])
+
+    assert excinfo.value.code == 2
+    assert "must be a positive integer" in capsys.readouterr().err

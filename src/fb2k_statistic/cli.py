@@ -244,16 +244,30 @@ def command_doctor(args: argparse.Namespace, settings: Settings) -> int:
     return 1 if failed else 0
 
 
+def _open_existing_engine(database_url: str) -> Engine:
+    """Open a database that must already exist and be initialized.
+
+    ``create_db_engine`` creates a new SQLite file on connect, so a typo in the
+    database URL would otherwise look like an empty library instead of an error.
+    """
+    path = sqlite_path_from_url(database_url)
+    if path is not None and not path.exists():
+        raise MaintenanceError(f"database does not exist: {path}")
+    engine = create_db_engine(database_url)
+    if current_schema_version(engine) == 0:
+        engine.dispose()
+        raise MaintenanceError(
+            "database is not initialized; run `db upgrade` or start the collector"
+        )
+    return engine
+
+
 def command_identity(args: argparse.Namespace, settings: Settings) -> int:
     database_url = settings.resolve_database_url(args.config)
     match args.identity_action:
         case "conflicts":
-            engine = create_db_engine(database_url)
+            engine = _open_existing_engine(database_url)
             try:
-                if current_schema_version(engine) == 0:
-                    raise MaintenanceError(
-                        "database is not initialized; run `db upgrade` or start the collector"
-                    )
                 report = find_conflicts(
                     create_session_factory(engine), artist_join=settings.artist_join
                 )
@@ -267,9 +281,8 @@ def command_identity(args: argparse.Namespace, settings: Settings) -> int:
         case "relocate":
             lock = acquire_database_lock(database_url)
             try:
-                engine = create_db_engine(database_url)
+                engine = _open_existing_engine(database_url)
                 try:
-                    upgrade_schema(engine)
                     report = relocate_paths(
                         create_session_factory(engine),
                         old_prefix=args.old,
@@ -286,9 +299,12 @@ def command_identity(args: argparse.Namespace, settings: Settings) -> int:
         case "merge":
             lock = acquire_database_lock(database_url)
             try:
-                engine = create_db_engine(database_url)
+                engine = _open_existing_engine(database_url)
                 try:
-                    upgrade_schema(engine)
+                    if current_schema_version(engine) < 5:
+                        raise MaintenanceError(
+                            "merging fingerprints requires schema 5; run `db upgrade`"
+                        )
                     report = merge_tracks(
                         create_session_factory(engine),
                         source_selector=args.source,
@@ -597,6 +613,10 @@ def command_config(args: argparse.Namespace, settings: Settings) -> int:
             json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
+        try:
+            load_settings(target)
+        except ValidationError as exc:
+            raise ConfigError(f"wrote {target}, but it cannot be loaded: {exc}") from exc
         print(f"wrote {target}")
         return 0
     if args.config_action == "check":
@@ -692,7 +712,9 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[common],
         help="compare file tags with recorded metadata",
     )
-    check.add_argument("--limit", type=int, default=200, help="maximum number of paths to read")
+    check.add_argument(
+        "--limit", type=_positive_int, default=200, help="maximum number of paths to read"
+    )
     check.add_argument("--all", action="store_true", help="check every known path")
     check.add_argument("--json", action="store_true", help="print machine-readable JSON")
 

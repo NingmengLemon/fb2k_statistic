@@ -21,6 +21,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from fb2k_statistic.db.models import PlaySegment, Track, TrackFingerprint, TrackIdentity
+from fb2k_statistic.errors import Fb2kStatisticError
+from fb2k_statistic.utils.artists import split_artists
 from fb2k_statistic.utils.time import utcnow
 
 logger = logging.getLogger(__name__)
@@ -28,7 +30,7 @@ logger = logging.getLogger(__name__)
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-class FingerprintError(Exception):
+class FingerprintError(Fb2kStatisticError):
     """A file could not be fingerprinted."""
 
 
@@ -137,6 +139,7 @@ class ScanReport:
         return {
             "algorithm": self.algorithm,
             "dry_run": self.dry_run,
+            "pending": self.pending,
             "scanned": self.scanned,
             "skipped": self.skipped,
             "failed": [
@@ -336,7 +339,7 @@ def find_duplicate_groups(
         member = GroupMember(
             track_id=track.id,
             title=track.title,
-            artists=_split_artists(track.artists, artist_join),
+            artists=split_artists(track.artists, (artist_join,)),
             path=fingerprint.path,
             duration_seconds=fingerprint.duration_seconds,
         )
@@ -363,7 +366,7 @@ def find_duplicate_groups(
 
 
 def _split_artists(value: str | None, artist_join: str) -> list[str]:
-    return [part for part in (value or "").split(artist_join) if part]
+    return split_artists(value, (artist_join,))
 
 
 def render_groups(groups: Sequence[DuplicateGroup]) -> str:

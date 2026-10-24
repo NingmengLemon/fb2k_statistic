@@ -41,6 +41,14 @@ _CHECKPOINT_RETRY_SECONDS = 5.0
 logger = logging.getLogger(__name__)
 
 
+def _initial_backoff(retry_interval: float) -> float:
+    return max(retry_interval, 0.1)
+
+
+def _next_backoff(backoff: float, max_retry_interval: float) -> float:
+    return min(backoff * 2, max_retry_interval)
+
+
 def snapshot_from_player(
     player: PlayerState,
     settings: Settings,
@@ -156,7 +164,7 @@ class CollectorService:
             await self._shutdown()
 
     async def _stream_forever(self) -> None:
-        backoff = max(self._settings.retry_interval, 0.1)
+        backoff = _initial_backoff(self._settings.retry_interval)
         while True:
             try:
                 async for response in self._client.query_updates(COLUMNS):
@@ -172,7 +180,7 @@ class CollectorService:
                     snapshot = await self._enrich(snapshot)
                     await self._persist(self._tracker.handle(snapshot))
                     await self._sync_session()
-                    backoff = max(self._settings.retry_interval, 0.1)
+                    backoff = _initial_backoff(self._settings.retry_interval)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -183,7 +191,7 @@ class CollectorService:
             await self._persist(self._tracker.flush("disconnect"))
             logger.info("reconnecting in %.1f seconds", backoff)
             await self._sleep(backoff)
-            backoff = min(backoff * 2, self._settings.max_retry_interval)
+            backoff = _next_backoff(backoff, self._settings.max_retry_interval)
 
     async def _persist(self, segments: list[CompletedSegment]) -> None:
         if segments:

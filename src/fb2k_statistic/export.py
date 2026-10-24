@@ -17,6 +17,8 @@ from sqlalchemy.orm import Session
 
 from fb2k_statistic.db.migrations import SCHEMA_VERSION
 from fb2k_statistic.db.models import PlaySegment, Track
+from fb2k_statistic.utils.artists import split_artists
+from fb2k_statistic.utils.playback import completion_ratio
 
 EXPORT_FIELDS = (
     "segment_id",
@@ -124,7 +126,7 @@ def parse_timestamp(value: str) -> datetime:
 def _record(segment: PlaySegment, track: Track, *, artist_join: str) -> PlayRecord:
     artists = list(segment.artists_at_play or [])
     if not artists and track.artists:
-        artists = [part for part in track.artists.split(artist_join) if part]
+        artists = split_artists(track.artists, (artist_join,))
 
     length = segment.length_at_play
     if length is None:
@@ -132,7 +134,7 @@ def _record(segment: PlaySegment, track: Track, *, artist_join: str) -> PlayReco
     completion = (
         float(segment.completion)
         if segment.completion is not None
-        else _completion(segment.listened_seconds, length)
+        else completion_ratio(segment.listened_seconds, length)
     )
 
     return PlayRecord(
@@ -147,12 +149,6 @@ def _record(segment: PlaySegment, track: Track, *, artist_join: str) -> PlayReco
         album=segment.album_at_play if segment.album_at_play is not None else track.album,
         source=segment.source,
     )
-
-
-def _completion(listened_seconds: float, length_seconds: float | None) -> float | None:
-    if length_seconds is None or length_seconds <= 0:
-        return None
-    return max(0.0, min(1.0, listened_seconds / length_seconds))
 
 
 def _iso(value: datetime) -> str:

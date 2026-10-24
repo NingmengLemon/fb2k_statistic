@@ -57,3 +57,23 @@ def test_backup_refuses_a_non_file_database() -> None:
 def test_backup_requires_retention_of_at_least_one(database_url: str, engine: Engine) -> None:
     with pytest.raises(BackupError, match="at least 1"):
         backup_database(database_url, keep=0)
+
+
+def test_failed_copy_removes_the_partial_backup(
+    database_url: str,
+    db_path: Path,
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fb2k_statistic.db import backup as backup_module
+
+    def fail(source: Path, target: Path) -> None:
+        target.write_bytes(b"partial")
+        raise sqlite3.Error("disk full")
+
+    monkeypatch.setattr(backup_module, "_copy_database", fail)
+
+    with pytest.raises(BackupError, match="backup failed"):
+        backup_database(database_url, now=datetime(2026, 1, 1, 12, 0, 0))
+
+    assert list((db_path.parent / "backups").glob("*.db")) == []

@@ -10,7 +10,12 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from fb2k_statistic.beefweb import BeefwebClient
-from fb2k_statistic.collector.service import CollectorService, snapshot_from_player
+from fb2k_statistic.collector.service import (
+    CollectorService,
+    _initial_backoff,
+    _next_backoff,
+    snapshot_from_player,
+)
 from fb2k_statistic.config import Settings
 from fb2k_statistic.db.models import PlaySegment, PlaySession, Track
 from fb2k_statistic.db.recovery import recover_open_sessions
@@ -19,6 +24,18 @@ from fb2k_statistic.heartbeat import RUNNING, STOPPED, read_heartbeat
 from fb2k_statistic.models import PlayerState
 
 COLUMNS = ["D:/Music/song.flac", "タイムマシン", "40mP/164/初音ミク", "Album", "248.1066667"]
+
+
+def test_backoff_doubles_and_caps() -> None:
+    backoff = _initial_backoff(0.05)
+    assert backoff == 0.1
+    values = []
+    for _ in range(4):
+        values.append(backoff)
+        backoff = _next_backoff(backoff, 1.0)
+    assert values == [0.1, 0.2, 0.4, 0.8]
+    assert _next_backoff(backoff, 1.0) == 1.0
+    assert _next_backoff(1.0, 1.0) == 1.0
 
 
 def make_settings(*, record_threshold: float = 0.0) -> Settings:

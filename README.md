@@ -108,9 +108,9 @@ uv run fb2k-statistic identity merge <source> <target> --dry-run
 
 - `conflicts` 列出当前元数据相同的多条曲目、未规范化的路径身份、规范化后落到同一路径的身份，以及没有任何身份的曲目。存在条目时退出码为 1。
 - `relocate` 按规范化后的前缀批量改写路径身份，顺带修掉反斜杠或大小写不规范的旧值。目标路径已经属于另一条曲目时整体中止，不会部分写入。
-- `merge` 把 source 的全部片段、会话与身份移到 target，target 保留自己的标题与艺人，专辑和长度只在 target 为空时用 source 补齐。两个参数都可以是 32 位曲目 ID，或库里已有的精确路径。
-- `relocate` 与 `merge` 会先拿数据库锁，采集器在跑时会直接报错；两者都在一个事务里完成，提交前核对曲目、身份、片段与会话的行数，任何一项对不上都会回滚。
-- 三个命令都支持 `--json`，`relocate` 与 `merge` 另外支持 `--dry-run`。
+- `merge` 把 source 的全部片段、会话、身份与指纹移到 target，target 保留自己的标题与艺人，专辑和长度只在 target 为空时用 source 补齐。同一算法两边都有指纹时只保留目标行，报告会给出迁移与丢弃数量。两个参数都可以是 32 位曲目 ID，或库里已有的精确路径。
+- `relocate` 与 `merge` 会先拿数据库锁，采集器在跑时会直接报错；两者都在一个事务里完成，提交前核对曲目、身份、片段、会话与指纹的行数，任何一项对不上都会回滚。
+- 三个命令都支持 `--json`，`relocate` 与 `merge` 另外支持 `--dry-run`。数据库不存在或未初始化时直接报错，不会顺手建一个新库。
 
 ## 曲库直读
 
@@ -134,7 +134,7 @@ uv run fb2k-statistic library check --limit 50
 uv run fb2k-statistic library check --all --json
 ```
 
-它会分别列出文件不存在、文件不可读、文件没有可用标签、以及字段不一致的条目，有任一问题时退出码为 1。
+它会分别列出文件不存在、文件不可读、文件没有可用标签、以及字段不一致的条目，有任一问题时退出码为 1。如果该曲目已有指纹扫描记录，还会比较文件当前的 mtime、大小与扫描时的路径，报告被替换、重编码或移动但标签未变的文件。
 
 ## 导出契约
 
@@ -190,7 +190,7 @@ uv run fb2k-statistic config init
 - `backup create` 用 SQLite 在线备份 API 写一致性快照，默认放在数据库旁的 `backups/`，文件名带 UTC 时间戳；写完后跑 `integrity_check` 并确认表结构，失败会删掉半成品
 - `backup_keep` 控制保留份数，默认 7；采集器启动或 `db upgrade` 发现结构版本落后时，会先自动备份再迁移，备份失败则中止迁移
 - `db check` 跑 `integrity_check` 与 `foreign_key_check`，有问题时退出码为 1；`--json` 输出机器可读结果
-- `config init` 写一份带默认值的配置，已存在时拒绝覆盖，`--force` 才覆盖；`config check` 只验证当前配置能否加载
+- `config init` 写一份带默认值的配置，已存在时拒绝覆盖，`--force` 才覆盖；写完会重新加载一次，确认不是写了个加载不了的文件。`config check` 只验证当前配置能否加载。
 - 采集器启动时在日志里打印横幅：版本、配置路径、数据库路径、API 根，不打印凭据
 
 ## 开机自启
@@ -225,7 +225,7 @@ track_fingerprints(track_id, algorithm, fingerprint, duration_seconds, path,
 - `kind=path` 是首选标识，值经过反斜杠折叠、大小写归一；已知路径永远不会被冲突的元数据顶掉
 - `kind=metadata` 是标题与艺人集合的规范化 JSON，用于流媒体与未知路径的回退
 - `kind=legacy` 保存旧库的 `music_id`，只用于追溯，不参与新播放的匹配
-- `*_at_play` 是播放当时的元数据快照，只增不改；`artists_at_play` 存 JSON 数组，`completion` 是收听秒数除以片段长度并截断到 0 到 1，`seeked` 表示从非零位置开始或在片段内检测到位置跳变
+- `*_at_play` 是播放当时的元数据快照，只增不改；`artists_at_play` 存 JSON 数组，文件标签与播放器值使用同一套艺人拆分规则，`completion` 是收听秒数除以片段长度并截断到 0 到 1，`seeked` 表示从非零位置开始或在片段内检测到位置跳变
 - `metadata_source` 是快照来源（`fb2k` 或 `file`），`metadata_mismatch` 是文件标签与播放器值都有但不一致的字段名列表
 
 `play_sessions` 是进行中片段的会话日志，每条播放记录一行，正常结束时与对应的 `play_segments` 行在同一事务里切换。它不保存历史，只保存当前这一段；启动时遗留的行会转成 `recovered` 片段。

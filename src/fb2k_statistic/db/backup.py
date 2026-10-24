@@ -50,19 +50,29 @@ def backup_database(
     directory.mkdir(parents=True, exist_ok=True)
     target = _target_path(directory, source.stem, now or utcnow())
 
-    source_connection = sqlite3.connect(str(source), timeout=5.0)
-    target_connection = sqlite3.connect(str(target))
     try:
-        source_connection.backup(target_connection)
-    except sqlite3.Error as exc:
+        _copy_database(source, target)
+    except (sqlite3.Error, OSError) as exc:
+        target.unlink(missing_ok=True)
         raise BackupError(f"backup failed: {exc}") from exc
-    finally:
-        target_connection.close()
-        source_connection.close()
 
     _verify(target)
     retained = _prune(directory, source.stem, keep)
     return BackupResult(path=target, size_bytes=target.stat().st_size, retained=retained)
+
+
+def _copy_database(source: Path, target: Path) -> None:
+    source_connection = None
+    target_connection = None
+    try:
+        source_connection = sqlite3.connect(str(source), timeout=5.0)
+        target_connection = sqlite3.connect(str(target))
+        source_connection.backup(target_connection)
+    finally:
+        if target_connection is not None:
+            target_connection.close()
+        if source_connection is not None:
+            source_connection.close()
 
 
 def _target_path(directory: Path, stem: str, now: datetime) -> Path:

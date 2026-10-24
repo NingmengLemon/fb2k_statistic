@@ -4,7 +4,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from fb2k_statistic.db.models import Track, TrackIdentity
+from fb2k_statistic.db.models import Track, TrackFingerprint, TrackIdentity
 from fb2k_statistic.library.check import check_library
 from fb2k_statistic.library.reader import FileTags
 
@@ -139,3 +139,64 @@ def test_report_renders_without_details_for_a_clean_library(
 
     assert report.problems == 0
     assert "checked: 1" in report.render()
+
+
+def test_file_changed_since_the_fingerprint_scan_is_reported(
+    tmp_path: Path, session_factory: sessionmaker[Session]
+) -> None:
+    path = tmp_path / "song.mp3"
+    path.write_bytes(b"audio")
+    with session_factory() as session:
+        add_track(session, "a" * 32, path)
+        session.add(
+            TrackFingerprint(
+                track_id="a" * 32,
+                algorithm="chromaprint-120",
+                fingerprint="old",
+                duration_seconds=200.0,
+                path=str(path),
+                file_mtime_ns=1,
+                file_size=1,
+            )
+        )
+        session.commit()
+
+    report = check_library(
+        session_factory,
+        FakeReader({str(path): FileTags(str(path), "Song", ("A",), "Album", 200.0)}),
+        limit=None,
+    )
+
+    assert [check.track_id for check in report.file_changed] == ["a" * 32]
+    assert report.problems == 1
+
+
+def test_unchanged_file_with_a_matching_baseline_is_clean(
+    tmp_path: Path, session_factory: sessionmaker[Session]
+) -> None:
+    path = tmp_path / "song.mp3"
+    path.write_bytes(b"audio")
+    stat = path.stat()
+    with session_factory() as session:
+        add_track(session, "a" * 32, path)
+        session.add(
+            TrackFingerprint(
+                track_id="a" * 32,
+                algorithm="chromaprint-120",
+                fingerprint="current",
+                duration_seconds=200.0,
+                path=str(path),
+                file_mtime_ns=stat.st_mtime_ns,
+                file_size=stat.st_size,
+            )
+        )
+        session.commit()
+
+    report = check_library(
+        session_factory,
+        FakeReader({str(path): FileTags(str(path), "Song", ("A",), "Album", 200.0)}),
+        limit=None,
+    )
+
+    assert report.file_changed == []
+    assert report.problems == 0

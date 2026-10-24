@@ -14,8 +14,15 @@ from dataclasses import asdict, dataclass, field
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from fb2k_statistic.db.models import PlaySegment, PlaySession, Track, TrackIdentity
+from fb2k_statistic.db.models import (
+    PlaySegment,
+    PlaySession,
+    Track,
+    TrackFingerprint,
+    TrackIdentity,
+)
 from fb2k_statistic.errors import MaintenanceError
+from fb2k_statistic.utils.artists import split_artists
 from fb2k_statistic.utils.identity import metadata_identity, normalize_path
 from fb2k_statistic.utils.time import utcnow
 
@@ -145,6 +152,8 @@ class MergeReport:
     segments: int
     identities: int
     sessions: int
+    fingerprints: int = 0
+    fingerprints_dropped: int = 0
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -159,6 +168,7 @@ class MergeReport:
                 f"  segments: {self.segments}",
                 f"  identities: {self.identities}",
                 f"  open sessions: {self.sessions}",
+                f"  fingerprints: {self.fingerprints} (dropped {self.fingerprints_dropped})",
             ]
         )
 
@@ -180,7 +190,7 @@ def find_conflicts(
 
     groups: dict[str, list[TrackRef]] = defaultdict(list)
     for track in tracks:
-        artists = _split_artists(track.artists, artist_join)
+        artists = split_artists(track.artists, (artist_join,))
         groups[metadata_identity(track.title, artists)].append(refs[track.id])
     duplicates = [
         DuplicateGroup(key=key, tracks=members)
@@ -369,6 +379,17 @@ def merge_tracks(
         ):
             segment_counts[track_id] = int(count)
         source_identities = list(source.identities)
+        source_fingerprints = list(
+            session.scalars(select(TrackFingerprint).where(TrackFingerprint.track_id == source.id))
+        )
+        target_algorithms = set(
+            session.scalars(
+                select(TrackFingerprint.algorithm).where(TrackFingerprint.track_id == target.id)
+            )
+        )
+        dropped_fingerprints = sum(
+            1 for row in source_fingerprints if row.algorithm in target_algorithms
+        )
         report = MergeReport(
             source=_track_ref(source, segment_counts.get(source.id, 0)),
             target=_track_ref(target, segment_counts.get(target.id, 0)),
@@ -376,6 +397,8 @@ def merge_tracks(
             segments=segment_counts.get(source.id, 0),
             identities=len(source_identities),
             sessions=len(source_sessions),
+            fingerprints=len(source_fingerprints),
+            fingerprints_dropped=dropped_fingerprints,
         )
         if dry_run:
             return report
@@ -395,6 +418,12 @@ def merge_tracks(
         )
         for row in source_sessions:
             row.track_id = target.id
+        for row in source_fingerprints:
+            if row.algorithm in target_algorithms:
+                session.delete(row)
+            else:
+                row.track_id = target.id
+                target_algorithms.add(row.algorithm)
 
         _merge_metadata(target, source)
         session.flush()
@@ -408,6 +437,7 @@ def merge_tracks(
             target_id=target.id,
             totals_before=totals_before,
             dropped=dropped,
+            dropped_fingerprints=dropped_fingerprints,
         )
         if problems:
             session.rollback()
@@ -458,8 +488,9 @@ def _verify_merge(
     *,
     source_id: str,
     target_id: str,
-    totals_before: tuple[int, int, int, int],
+    totals_before: tuple[int, int, int, int, int],
     dropped: int,
+    dropped_fingerprints: int,
 ) -> list[str]:
     problems: list[str] = []
     if session.scalar(select(func.count()).select_from(Track).where(Track.id == source_id)):
@@ -468,6 +499,7 @@ def _verify_merge(
         (TrackIdentity, "identities"),
         (PlaySegment, "segments"),
         (PlaySession, "sessions"),
+        (TrackFingerprint, "fingerprints"),
     ):
         remaining = session.scalar(
             select(func.count()).select_from(model).where(model.track_id == source_id)
@@ -482,6 +514,7 @@ def _verify_merge(
         totals_before[1] - dropped,
         totals_before[2],
         totals_before[3],
+        totals_before[4] - dropped_fingerprints,
     )
     actual = _totals(session)
     if actual != expected:
@@ -489,23 +522,18 @@ def _verify_merge(
     return problems
 
 
-def _totals(session: Session) -> tuple[int, int, int, int]:
+def _totals(session: Session) -> tuple[int, int, int, int, int]:
     return (
         int(session.scalar(select(func.count()).select_from(Track)) or 0),
         int(session.scalar(select(func.count()).select_from(TrackIdentity)) or 0),
         int(session.scalar(select(func.count()).select_from(PlaySegment)) or 0),
         int(session.scalar(select(func.count()).select_from(PlaySession)) or 0),
+        int(session.scalar(select(func.count()).select_from(TrackFingerprint)) or 0),
     )
 
 
 def _under_prefix(value: str, prefix: str) -> bool:
     return value == prefix or value.startswith(prefix + "/")
-
-
-def _split_artists(value: str, artist_join: str) -> list[str]:
-    if not artist_join:
-        return [value] if value else []
-    return [part for part in value.split(artist_join) if part]
 
 
 def _track_ref(track: Track, segments: int) -> TrackRef:

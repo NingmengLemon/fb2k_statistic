@@ -109,7 +109,8 @@ class LibraryReader:
             return None
         try:
             stat = candidate.stat()
-        except OSError:
+        except OSError as exc:
+            logger.warning("cannot access library file %s: %s", path, exc)
             return None
 
         key = (str(candidate), stat.st_mtime_ns, stat.st_size)
@@ -140,7 +141,7 @@ class LibraryReader:
         try:
             tag = TinyTag.get(str(path), image=False)
         except Exception as exc:
-            logger.debug("cannot read tags from %s: %s", path, exc)
+            logger.warning("cannot read tags from %s: %s", path, exc)
             return None
 
         title = _clean(tag.title)

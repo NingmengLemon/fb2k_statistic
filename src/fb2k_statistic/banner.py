@@ -10,7 +10,7 @@ from fb2k_statistic.utils.urls import redact_url
 
 
 def startup_banner(settings: Settings, config_path: Path | None, database_url: str) -> list[str]:
-    resolved_config = config_path if config_path is not None else Path("config.json")
+    resolved_config = str(config_path) if config_path is not None else "built-in defaults"
     return [
         f"fb2k-statistic {__version__}",
         f"config: {resolved_config}",

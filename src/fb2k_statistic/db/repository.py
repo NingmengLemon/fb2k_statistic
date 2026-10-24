@@ -17,6 +17,7 @@ from fb2k_statistic.domain import (
     TrackKey,
     TrackMetadata,
 )
+from fb2k_statistic.utils.playback import completion_ratio
 
 logger = logging.getLogger(__name__)
 
@@ -174,7 +175,7 @@ class TrackRepository:
             source=source,
         )
         _apply_snapshot(row, metadata, seeked)
-        row.completion = _completion(listened_seconds, metadata.length_seconds)
+        row.completion = completion_ratio(listened_seconds, metadata.length_seconds)
         row.metadata_source = metadata_source
         row.metadata_mismatch = list(metadata_mismatch) or None
         self._session.add(row)
@@ -232,9 +233,3 @@ def _apply_snapshot(row: PlaySegment | PlaySession, metadata: TrackMetadata, see
     row.length_at_play = metadata.length_seconds
     row.path_at_play = metadata.path
     row.seeked = seeked
-
-
-def _completion(listened_seconds: float, length_seconds: float | None) -> float | None:
-    if length_seconds is None or length_seconds <= 0:
-        return None
-    return max(0.0, min(1.0, listened_seconds / length_seconds))

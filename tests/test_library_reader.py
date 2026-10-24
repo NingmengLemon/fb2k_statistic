@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import struct
 import time
 from pathlib import Path
@@ -137,3 +138,10 @@ async def test_read_async_times_out(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(reader, "_read_uncached", slow)
 
     assert await reader.read_async(str(path)) is None
+
+
+def test_missing_file_logs_a_warning(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING):
+        assert LibraryReader().read(str(tmp_path / "missing.mp3")) is None
+
+    assert "cannot access library file" in caplog.text

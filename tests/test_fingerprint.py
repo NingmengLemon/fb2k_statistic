@@ -9,10 +9,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from fb2k_statistic.db.models import PlaySegment, Track, TrackFingerprint, TrackIdentity
+from fb2k_statistic.errors import Fb2kStatisticError
 from fb2k_statistic.fingerprint import (
     FingerprintError,
     FpcalcResult,
     FpcalcRunner,
+    ScanReport,
     find_duplicate_groups,
     render_groups,
     scan_library,
@@ -345,3 +347,13 @@ def test_missing_fpcalc_is_reported() -> None:
     assert runner.available() is False
     with pytest.raises(FingerprintError, match="not found"):
         runner.fingerprint(Path("song.flac"))
+
+
+def test_scan_report_serializes_the_pending_count() -> None:
+    report = ScanReport(algorithm="chromaprint-120", pending=3, scanned=2, dry_run=True)
+
+    assert report.to_dict()["pending"] == 3
+
+
+def test_fingerprint_error_is_an_application_error() -> None:
+    assert issubclass(FingerprintError, Fb2kStatisticError)

@@ -31,6 +31,7 @@ from fb2k_statistic.db.migrations import (
 from fb2k_statistic.db.models import PlaySegment, PlaySession, Track
 from fb2k_statistic.heartbeat import RUNNING, STOPPED, heartbeat_age, read_heartbeat
 from fb2k_statistic.logging_setup import read_last_error
+from fb2k_statistic.utils.artists import split_artists
 from fb2k_statistic.utils.process import is_process_alive
 from fb2k_statistic.utils.time import local_midnight_utc
 from fb2k_statistic.utils.urls import redact_url
@@ -274,7 +275,7 @@ def _with_summary(
 def _open_session(row: PlaySession, track: Track, artist_join: str) -> OpenSession:
     return OpenSession(
         title=track.title,
-        artists=_split_artists(track.artists, artist_join),
+        artists=split_artists(track.artists, (artist_join,)),
         album=track.album,
         started_at=_utc_iso(row.started_at),
         listened_seconds=round(float(row.listened_seconds), 1),
@@ -285,7 +286,7 @@ def _open_session(row: PlaySession, track: Track, artist_join: str) -> OpenSessi
 def _last_segment(row: PlaySegment, track: Track, artist_join: str) -> LastSegment:
     return LastSegment(
         title=track.title,
-        artists=_split_artists(track.artists, artist_join),
+        artists=split_artists(track.artists, (artist_join,)),
         album=track.album,
         started_at=_utc_iso(row.started_at),
         listened_seconds=round(float(row.listened_seconds), 1),
@@ -369,9 +370,3 @@ def _local_time(value: str) -> str:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
     return parsed.astimezone().strftime("%Y-%m-%d %H:%M:%S")
-
-
-def _split_artists(value: str, artist_join: str) -> list[str]:
-    if not value:
-        return []
-    return [part for part in value.split(artist_join) if part]

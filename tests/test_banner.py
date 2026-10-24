@@ -23,3 +23,9 @@ def test_banner_lists_paths_without_credentials() -> None:
     assert "http://127.0.0.1:8880/api" in joined
     assert "listener" not in joined
     assert "topsecret" not in joined
+
+
+def test_banner_reports_built_in_defaults() -> None:
+    lines = startup_banner(Settings(), None, "sqlite:///playback.db")
+
+    assert lines[1] == "config: built-in defaults"
