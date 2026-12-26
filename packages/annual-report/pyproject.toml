@@ -1,0 +1,49 @@
+[project]
+name = "fb2k-annual-report"
+version = "0.1.0"
+description = "Self-contained annual listening report generator for foobar2000 and Salt Player with embedded cover art"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "NingmengLemon" }]
+requires-python = ">=3.12"
+dependencies = [
+    "pillow>=11.0",
+    "tinytag>=2.3",
+]
+
+[project.scripts]
+fb2k-annual-report = "fb2k_annual_report.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.9",
+    "ty>=0.0.1a26",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fb2k_annual_report"]
+
+[tool.uv]
+package = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ty.src]
+include = ["src", "tests"]
+
+[tool.ty.environment]
+python-version = "3.12"

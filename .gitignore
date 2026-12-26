@@ -193,3 +193,6 @@ fb2kstat.lock
 
 # local reference checkouts
 /.reference/
+
+# generated personal listening reports
+/reports/

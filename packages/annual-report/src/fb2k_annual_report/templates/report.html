@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SOUNDTRACK ARCHIVE __YEAR__ · 年度听歌档案</title>
+<style>
+__STYLE__
+</style>
+</head>
+<body>
+<div class="ambient-bg"></div>
+<div id="chart-tip" class="chart-tip"></div>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span>SOUNDTRACK ARCHIVE __YEAR__</span>
+    </div>
+    <nav class="nav-pills" id="nav-pills">
+      <a class="nav-pill" href="#sec-overview">序幕</a>
+      <a class="nav-pill" href="#sec-devices">双端与年历</a>
+      <a class="nav-pill" href="#sec-tracks">年度单曲</a>
+      <a class="nav-pill" href="#sec-albums">唱片架</a>
+      <a class="nav-pill" href="#sec-artists">音乐人</a>
+      <a class="nav-pill" href="#sec-timeline">十二月与四季</a>
+      <a class="nav-pill" href="#sec-rhythm">时间节律</a>
+      <a class="nav-pill" href="#sec-playlists">歌单与专注</a>
+      <a class="nav-pill" href="#sec-evolution">跨年演进</a>
+      <a class="nav-pill" href="#sec-poster">纪念海报</a>
+    </nav>
+    <div class="topbar-actions">
+      <button class="btn" id="btn-theme" title="切换暗房黑胶 / 纸本画册主题">纸本模式</button>
+      <button class="btn btn-accent" id="btn-deck" title="按 F 也可打开沉浸故事翻页模式">故事翻页</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <!-- 01. OVERVIEW & COVER MOSAIC -->
+  <section class="chapter" id="sec-overview">
+    <div class="hero-grid">
+      <div class="hero-copy">
+        <div>
+          <div class="hero-eyebrow" id="hero-eyebrow">SIDE A · 01 · PERSONAL LISTENING ARCHIVE</div>
+          <h1 class="hero-h1" id="hero-title">__YEAR__ 声轨档案</h1>
+          <p class="hero-lead" id="hero-lead"></p>
+        </div>
+        <div class="kpi-grid" id="kpi-grid"></div>
+        <div class="muted" style="font-size:12px;" id="hero-footnote"></div>
+      </div>
+
+      <div class="card mosaic-panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span class="mono" style="font-size:11.5px;letter-spacing:0.12em;color:var(--text-muted);">EMBEDDED COVER WALL · TOP 48</span>
+          <span class="mono dim" style="font-size:11px;">点击封面切换全页氛围色</span>
+        </div>
+        <div class="mosaic-grid" id="mosaic-grid"></div>
+        <div class="mosaic-inspector" id="mosaic-inspector"></div>
+      </div>
+    </div>
+
+    <div class="card palette-wrap">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:12px;">
+        <div>
+          <div class="chapter-kicker" style="margin-bottom:2px;">ANNUAL CHROMATICS</div>
+          <div class="serif" style="font-size:20px;font-weight:600;">__YEAR__ 听歌色彩 DNA</div>
+        </div>
+        <div class="muted" style="font-size:12.5px;">从本地曲库音频内嵌封面实时提取主色，按真实收听时长加权生成</div>
+      </div>
+      <div class="palette-bar" id="palette-bar"></div>
+      <div class="palette-legend" id="palette-legend"></div>
+    </div>
+  </section>
+
+  <!-- 02. DEVICES & CALENDAR -->
+  <section class="chapter" id="sec-devices">
+    <div class="chapter-head">
+      <div>
+        <div class="chapter-kicker">SIDE A · 02 · DUAL-DEVICE SYMPHONY</div>
+        <h2 class="chapter-title">双端协奏与全年声纹年历</h2>
+      </div>
+      <div class="chapter-sub">桌面 foobar2000 与随身椒盐音乐共同拼出完整的一年，既看累计总量，也诚实拆解时间重叠。</div>
+    </div>
+
+    <div class="two-col">
+      <div class="card" id="device-summary-card"></div>
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <div class="serif" style="font-size:18px;font-weight:600;">24 小时双端潮汐图</div>
+          <div style="display:flex;gap:10px;font-size:12px;">
+            <span class="badge badge-pc">上方 · 电脑端</span>
+            <span class="badge badge-mobile">下方 · 手机端</span>
+          </div>
+        </div>
+        <svg id="svg-dual-tide" class="svg-chart" viewBox="0 0 600 240"></svg>
+        <div class="dim" style="font-size:11.5px;margin-top:8px;">悬停任意整点柱查看该时段电脑与手机的精确收听小时数</div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:20px;">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;">
+        <div>
+          <div class="serif" style="font-size:20px;font-weight:600;">365 天声纹热力年历</div>
+          <div class="muted" style="font-size:12.5px;" id="cal-subtitle"></div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--text-muted);">
+          <span>无声</span>
+          <span style="width:12px;height:12px;border-radius:3px;background:rgba(255,255,255,0.06);border:1px solid var(--border);display:inline-block;"></span>
+          <span style="width:12px;height:12px;border-radius:3px;background:#26494a;display:inline-block;"></span>
+          <span style="width:12px;height:12px;border-radius:3px;background:#3a7c77;display:inline-block;"></span>
+          <span style="width:12px;height:12px;border-radius:3px;background:#8eb36c;display:inline-block;"></span>
+          <span style="width:12px;height:12px;border-radius:3px;background:#e8b86d;display:inline-block;"></span>
+          <span>沉浸</span>
+        </div>
+      </div>
+      <div class="cal-wrap">
+        <svg id="svg-calendar" class="cal-svg"></svg>
+      </div>
+      <div class="cal-footer" id="cal-footer"></div>
+    </div>
+
+    <div class="three-col" style="margin-top:20px;" id="device-exclusive-grid"></div>
+  </section>
+
+  <!-- 03. TRACKS OF THE YEAR -->
+  <section class="chapter" id="sec-tracks">
+    <div class="chapter-head">
+      <div>
+        <div class="chapter-kicker">SIDE A · 03 · TRACKS OF THE YEAR</div>
+        <h2 class="chapter-title">年度之歌与单曲档案</h2>
+      </div>
+      <div class="chapter-sub">单次深度循环与全年日日相伴讲的是两种不同的热爱，在这里把三个维度坦诚并列。</div>
+    </div>
+
+    <div class="vinyl-stage" id="vinyl-stage">
+      <div class="spotlight-tabs" id="spotlight-tabs"></div>
+      <div class="vinyl-layout" id="vinyl-layout"></div>
+    </div>
+
+    <div class="list-toolbar">
+      <div style="display:flex;flex-wrap:wrap;gap:6px;" id="track-sort-tabs">
+        <button class="tab-btn active" data-sort="minutes">按收听时长</button>
+        <button class="tab-btn" data-sort="days">按陪伴天数</button>
+        <button class="tab-btn" data-sort="plays">按播放次数</button>
+        <button class="tab-btn" data-sort="fb_minutes">电脑端主力</button>
+        <button class="tab-btn" data-sort="salt_minutes">手机端主力</button>
+      </div>
+      <input class="search-input" id="track-search" type="search" placeholder="筛选曲名、艺人或专辑..." />
+    </div>
+    <div class="track-list" id="track-list"></div>
+  </section>
+
+  <!-- 04. ALBUM RACK -->
+  <section class="chapter" id="sec-albums">
+    <div class="chapter-head">
+      <div>
+        <div class="chapter-kicker">SIDE A · 04 · VINYL RACK</div>
+        <h2 class="chapter-title">年度专辑唱片架</h2>
+      </div>
+      <div class="chapter-sub" id="album-subtitle"></div>
+    </div>
+    <div class="album-grid" id="album-grid"></div>
+    <div class="album-drawer" id="album-drawer"></div>
+  </section>
+
+  <!-- 05. ARTISTS & COLLAB NETWORK -->
+  <section class="chapter" id="sec-artists">
+    <div class="chapter-head">
+      <div>
+        <div class="chapter-kicker">SIDE B · 05 · ARTIST CONSTELLATION</div>
+        <h2 class="chapter-title">年度音乐人与合作星图</h2>
+      </div>
+      <div class="chapter-sub" id="artist-section-sub">声音创作者、歌姬与作曲社团交织成你的年度听觉版图。合作星图默认排除虚拟歌手，聚焦真实创作者与声优联动。</div>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px;">
+      <div style="display:flex;flex-wrap:wrap;gap:6px;" id="artist-filter-tabs">
+        <button class="tab-btn active" data-afilt="all">全部音乐人</button>
+        <button class="tab-btn" data-afilt="creators">创作者与真人歌手</button>
+        <button class="tab-btn" data-afilt="virtual">虚拟歌手（标签口径）</button>
+      </div>
+      <div class="mono dim" style="font-size:11.5px;" id="v-folder-note"></div>
+    </div>
+    <div class="artist-grid" id="artist-grid"></div>
+    <div class="card" style="margin-top:20px;">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">
+        <div>
+          <div class="serif" style="font-size:19px;font-weight:600;" id="collab-title">创作者高频合作星图（不含虚拟歌手 · 共同收听 ≥ 1 小时）</div>
+          <div class="mono dim" style="font-size:11.5px;margin-top:2px;" id="collab-hover-info">悬停节点查看合作关系</div>
+        </div>
+        <div style="display:flex;gap:6px;" id="collab-mode-tabs">
+          <button class="tab-btn active" data-cmode="creators">仅创作者联动</button>
+          <button class="tab-btn" data-cmode="all">含虚拟歌手（按标签）</button>
+        </div>
+      </div>
+      <svg id="svg-collab" class="svg-chart" viewBox="0 0 960 440"></svg>
+    </div>
+  </section>
+
+  <!-- 06. MONTHLY & SEASONS -->
+  <section class="chapter" id="sec-timeline">
+    <div class="chapter-head">
+      <div>
+        <div class="chapter-kicker">SIDE B · 06 · TWELVE REELS & FOUR SEASONS</div>
+        <h2 class="chapter-title">十二月时光胶片与四季封面</h2>
+      </div>
+      <div class="chapter-sub">翻回每个月份听得最久的那首歌与专辑，看情绪与节奏如何随季节更迭。</div>
+    </div>
+    <div class="month-grid" id="month-grid"></div>
+    <div class="season-grid" id="season-grid"></div>
+  </section>
+
+  <!-- 07. RHYTHM & EXTREMES -->
+  <section class="chapter" id="sec-rhythm">
+    <div class="chapter-head">
+      <div>
+        <div class="chapter-kicker">SIDE B · 07 · CLOCKWORK & EXTREMES</div>
+        <h2 class="chapter-title">时间节律、深夜陪伴与极限瞬间</h2>
+      </div>
+      <div class="chapter-sub">什么时候耳机最常在线，哪些旋律在午夜之后依然陪着你。</div>
+    </div>
+
+    <div class="two-col">
+      <div class="card" style="display:flex;flex-direction:column;align-items:center;">
+        <div style="width:100%;display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px;">
+          <div class="serif" style="font-size:18px;font-weight:600;">24 小时极坐标声波时钟</div>
+          <div class="mono" style="font-size:12px;color:var(--ambient-accent);" id="peak-hour-label"></div>
+        </div>
+        <svg id="svg-polar-clock" viewBox="0 0 380 380" style="width:min(360px,100%);height:auto;"></svg>
+      </div>
+
+      <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;gap:18px;">
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px;">
+            <div class="serif" style="font-size:18px;font-weight:600;">周内节律</div>
+            <div class="mono muted" style="font-size:12px;" id="weekday-compare"></div>
+          </div>
+          <svg id="svg-weekday" class="svg-chart" viewBox="0 0 520 155"></svg>
+        </div>
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px;">
+            <div class="serif" style="font-size:18px;font-weight:600;">深夜歌单（00:00 – 05:00）</div>
+            <div class="mono muted" style="font-size:12px;" id="night-summary"></div>
+          </div>
+          <div id="night-list" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="extreme-grid" id="extreme-grid"></div>
+  </section>
+
+  <!-- 08. PLAYLISTS & AUDIO FOR STUDY -->
+  <section class="chapter" id="sec-playlists">
+    <div class="chapter-head">
+      <div>
+        <div class="chapter-kicker">SIDE B · 08 · PLAYLIST PERSONAS & FOCUS LIBRARY</div>
+        <h2 class="chapter-title">你的个人歌单与专注曲库</h2>
+      </div>
+      <div class="chapter-sub">手机里亲手分好的每一张歌单，和工作学习时打开的特化曲库，都藏着具体的生活切片。</div>
+    </div>
+    <div class="playlist-grid" id="playlist-grid"></div>
+    <div class="card" style="margin-top:20px;" id="study-card"></div>
+  </section>
+
+  <!-- 09. EVOLUTION & AUDIO DNA -->
+  <section class="chapter" id="sec-evolution">
+    <div class="chapter-head">
+      <div>
+        <div class="chapter-kicker">SIDE B · 09 · EVOLUTION & AUDIO DNA</div>
+        <h2 class="chapter-title">跨年回响、新发现与音频规格</h2>
+      </div>
+      <div class="chapter-sub">对照 2025 与 2026 的轨迹，看哪些是今年新闯进来的声音，哪些已经陪你跨过两年。</div>
+    </div>
+    <div class="two-col" style="margin-bottom:20px;">
+      <div class="card" id="yoy-card"></div>
+      <div class="card" id="audio-dna-card"></div>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px;" id="evo-tabs">
+      <button class="tab-btn active" data-evo="new_songs">今年新入坑单曲</button>
+      <button class="tab-btn" data-evo="new_artists">今年新入坑音乐人</button>
+      <button class="tab-btn" data-evo="evergreen_songs">两年常青树</button>
+      <button class="tab-btn" data-evo="faded_songs">去年的回声</button>
+    </div>
+    <div class="evo-grid" id="evo-grid"></div>
+  </section>
+
+  <!-- 10. POSTER STUDIO -->
+  <section class="chapter" id="sec-poster">
+    <div class="chapter-head">
+      <div>
+        <div class="chapter-kicker">SIDE B · 10 · COLLECTIBLE LINER CARD</div>
+        <h2 class="chapter-title">年度唱片纪念海报</h2>
+      </div>
+      <div class="chapter-sub">纯本地 Canvas 即时绘制 1080×1920 高清纪念海报，带上真实内嵌封面与年度色盘，一键保存。</div>
+    </div>
+    <div class="card poster-studio">
+      <div class="poster-preview-wrap">
+        <canvas id="poster-canvas" width="1080" height="1920"></canvas>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:18px;">
+        <div class="serif" style="font-size:24px;font-weight:600;">定制你的 __YEAR__ 年度声轨签</div>
+        <p class="muted" style="font-size:14px;">切换画布配色风格，海报会实时重绘你的年度代表曲封面、热门封面拼贴、核心数据碑以及听歌色彩 DNA 色带。</p>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;" id="poster-theme-tabs">
+          <button class="tab-btn active" data-ptheme="vinyl">暗房黑金</button>
+          <button class="tab-btn" data-ptheme="cover">封面沉浸色</button>
+          <button class="tab-btn" data-ptheme="paper">画册象牙白</button>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:6px;">
+          <button class="btn btn-accent" id="btn-download-poster" style="padding:10px 22px;font-size:14px;">下载高清海报 PNG</button>
+          <button class="btn" id="btn-open-deck-bottom" style="padding:10px 18px;font-size:14px;">用故事翻页重温一遍</button>
+        </div>
+        <div class="dim mono" style="font-size:11.5px;" id="meta-audit"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- STORY DECK OVERLAY -->
+<div class="deck-overlay" id="deck-overlay" aria-hidden="true">
+  <div class="deck-bar">
+    <div class="mono" style="font-size:12px;letter-spacing:0.15em;color:#a49f96;">STORY DECK · <span id="deck-counter">01 / 10</span></div>
+    <div class="deck-dots" id="deck-dots"></div>
+    <button class="btn" id="btn-deck-close" style="background:rgba(255,255,255,0.08);color:#f3efe6;">关闭 (ESC)</button>
+  </div>
+  <div class="deck-body" id="deck-body"></div>
+  <div class="deck-nav">
+    <button class="btn" id="btn-deck-prev" style="background:rgba(255,255,255,0.08);color:#f3efe6;">← 上一页</button>
+    <div class="mono dim" style="font-size:11.5px;">支持键盘 ← / → 切换，ESC 退出</div>
+    <button class="btn btn-accent" id="btn-deck-next">下一页 →</button>
+  </div>
+</div>
+
+<footer>
+  <div id="footer-left"></div>
+  <div class="mono" id="footer-right"></div>
+</footer>
+
+<script id="report-data" type="application/json">__DATA_JSON__</script>
+<script>
+__SCRIPT__
+</script>
+</body>
+</html>

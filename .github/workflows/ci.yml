@@ -22,3 +22,24 @@ jobs:
       - run: uv run ruff format --check src tests
       - run: uv run ty check
       - run: uv run pytest
+
+  annual-report:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: packages/annual-report
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v10.3.2
+        with:
+          enable-cache: true
+      - run: uv sync --all-groups --python 3.12
+      - run: uv lock --check
+      - run: uv run ruff check src tests
+      - run: uv run ruff format --check src tests
+      - run: uv run ty check
+      - run: uv run pytest
