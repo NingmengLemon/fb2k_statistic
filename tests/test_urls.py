@@ -20,7 +20,4 @@ def test_ipv6_host_is_preserved() -> None:
 
 
 def test_database_url_without_credentials_is_unchanged() -> None:
-    assert (
-        redact_url("sqlite:///C:/path/to/db.sqlite")
-        == "sqlite:///C:/path/to/db.sqlite"
-    )
+    assert redact_url("sqlite:///C:/path/to/db.sqlite") == "sqlite:///C:/path/to/db.sqlite"
