@@ -114,6 +114,15 @@ def render_markdown_summary(data: dict[str, Any]) -> str:
         lines.append(
             f"- 专注曲库（`{study['root']}`）：累计 **{study['hours']} 小时**（{study['plays']} 次，{study['days']} 天）"
         )
+    lyr = data.get("lyrics") or {}
+    if lyr.get("available"):
+        top_ly = lyr["top_lyricists"][0]["name"] if lyr.get("top_lyricists") else "-"
+        top_cp = lyr["top_composers"][0]["name"] if lyr.get("top_composers") else "-"
+        lines.append(
+            f"- 歌词档案（由 `lemony-lrc-parser` 解析）：涵盖 **{lyr['tracks_with_lrc']:,}** 首带词曲目"
+            f"（双语占比 **{lyr['bilingual_pct']}%**），全年流淌过约 **{lyr['experienced_chars']:,}** 字歌词；"
+            f"年度作词 **{top_ly}** / 年度作曲 **{top_cp}**"
+        )
     lines.append(
         f"- 音频规格：匹配曲库收听时长中无损格式占 **{evo['audio_dna']['lossless_pct']}%**"
     )

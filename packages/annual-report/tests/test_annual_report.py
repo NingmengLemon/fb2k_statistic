@@ -274,10 +274,26 @@ def test_end_to_end_build_render_and_cli(tmp_path: Path) -> None:
     _make_fb2k_db(fb_db)
     _make_salt_db(salt_db, zero_based=True)
 
-    # Create dummy audio files and folder covers
+    # Create dummy audio files, folder covers, and bilingual sidecar LRC
     alb_dir = music / "AlbumAlpha"
     alb_dir.mkdir(parents=True, exist_ok=True)
     (alb_dir / "001-Remember.flac").write_bytes(b"")
+    (alb_dir / "001-Remember.lrc").write_text(
+        "\n".join(
+            [
+                "[00:00.000]作词 : LyricistOne",
+                "[00:01.000]作曲 : ComposerOne",
+                "[00:15.000]夜空の星に願いを込めて",
+                "[00:15.000]向着夜空的繁星许下心愿",
+                "[00:21.000]雨上がりの世界が光る",
+                "[00:21.000]雨过天晴的世界闪耀着光",
+                "[00:27.000]未来へ続く歌を歌おう",
+                "[00:27.000]唱起通往未来的歌吧",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     _write_cover_png(alb_dir / "cover.png", (210, 120, 90))
 
     study_dir = study / "StudyOST"
@@ -311,6 +327,18 @@ def test_end_to_end_build_render_and_cli(tmp_path: Path) -> None:
     # All-artists network still contains explicit vocaloid collaboration
     all_links = data["artist_network"]["all"]["links"]
     assert any("初音ミク" in (link["source_name"], link["target_name"]) for link in all_links)
+
+    # Lyrics analytics powered by lemony-lrc-parser
+    lyr = data["lyrics"]
+    assert lyr["available"] is True
+    assert lyr["tracks_with_lrc"] == 1
+    assert lyr["bilingual_tracks"] == 1
+    assert lyr["top_lyricists"][0]["name"] == "LyricistOne"
+    assert lyr["top_composers"][0]["name"] == "ComposerOne"
+    assert any(
+        p["title"] == "Remember" and p["excerpt"][0]["translation"] for p in lyr["postcards"]
+    )
+    assert any(m["word"] == "雨" for m in lyr["motif_cloud"])
 
     # Time union deduplicates the simultaneous 240s play
     assert data["overview"]["union_hours"] < data["overview"]["cumulative_hours"]
@@ -357,3 +385,37 @@ def test_end_to_end_build_render_and_cli(tmp_path: Path) -> None:
     assert rc == 0
     assert out_html.is_file()
     assert out_md.is_file()
+
+
+def test_lrc_combined_credits_and_shift_jis_decoding(tmp_path: Path) -> None:
+    from fb2k_annual_report.lyrics import parse_lrc_file
+
+    # Combined role header with fullwidth colon must credit both roles accurately
+    combined = tmp_path / "combined.lrc"
+    combined.write_text(
+        "[00:00.000]作词/作曲\uff1aDualAuthor\n"
+        "[00:01.000]Lyrics/Music: EnAuthor\n"
+        "[00:10.000]雨の夜に歌う\n"
+        "[00:15.000]星が光る世界\n",
+        encoding="utf-8",
+    )
+    info = parse_lrc_file(combined)
+    assert info is not None
+    assert "DualAuthor" in info.lyricists
+    assert "DualAuthor" in info.composers
+    assert "EnAuthor" in info.lyricists
+    assert "EnAuthor" in info.composers
+
+    # Shift-JIS Japanese LRC must decode as Japanese, never GB18030 Hanzi mojibake
+    sjis = tmp_path / "sjis.lrc"
+    sjis.write_bytes(
+        (
+            "[00:10.00]夜空の星に願いを込めて\n"
+            "[00:15.00]雨上がりの世界が光るよ\n"
+            "[00:20.00]未来へ続く歌をずっと歌おう\n"
+        ).encode("shift_jis")
+    )
+    sjis_info = parse_lrc_file(sjis)
+    assert sjis_info is not None
+    assert sjis_info.language == "ja"
+    assert "夜空の星に願いを込めて" in sjis_info.excerpt[0]["text"]

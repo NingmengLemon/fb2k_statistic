@@ -1000,6 +1000,139 @@ section.chapter {
   padding: 14px 24px 20px;
 }
 
+/* 09. Lyric Archives */
+.lyric-stage {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  padding: 28px 32px;
+  background:
+    radial-gradient(70% 95% at 15% 45%, color-mix(in srgb, var(--lyric-glow, var(--ambient-glow)) 60%, transparent), transparent 72%),
+    var(--bg-card);
+  transition: background 0.45s ease;
+}
+.lyric-postcard {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: 30px;
+  align-items: center;
+}
+.lyric-postcard .cover-box {
+  width: 210px;
+  height: 210px;
+  border-radius: 14px;
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.lyric-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 6px 0;
+}
+.lyric-line-item {
+  border-left: 2px solid color-mix(in srgb, var(--lyric-accent, var(--gold)) 70%, transparent);
+  padding-left: 14px;
+}
+.lyric-ts {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-bottom: 2px;
+}
+.lyric-orig {
+  font-family: var(--font-serif);
+  font-size: clamp(17px, 2vw, 22px);
+  line-height: 1.45;
+  color: var(--text);
+}
+.lyric-trans {
+  font-size: 13.5px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+.lyric-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.lyric-thumbs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.lyric-thumb {
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 2px solid transparent;
+  opacity: 0.58;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.lyric-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.lyric-thumb:hover, .lyric-thumb.active {
+  opacity: 1;
+  border-color: var(--lyric-accent, var(--gold));
+  transform: translateY(-2px);
+}
+.lang-bar {
+  display: flex;
+  height: 28px;
+  border-radius: 9px;
+  overflow: hidden;
+  gap: 2px;
+  margin: 14px 0 12px;
+}
+.motif-cloud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+  margin-top: 12px;
+}
+.motif-pill {
+  border: 1px solid var(--border-strong);
+  background: color-mix(in srgb, var(--bg-elev) 75%, transparent);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 5px 13px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  font-family: var(--font-serif);
+}
+.motif-pill:hover, .motif-pill.active {
+  background: var(--ambient-accent);
+  color: #101218;
+  border-color: transparent;
+  font-weight: 600;
+}
+.motif-drawer {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.creator-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 10px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--bg-elev) 65%, transparent);
+  border: 1px solid var(--border);
+}
+.creator-row .cover-box { width: 42px; height: 42px; border-radius: 50%; }
+
 /* Footer */
 footer {
   max-width: 1260px;
@@ -1015,13 +1148,13 @@ footer {
 }
 
 @media (max-width: 1024px) {
-  .hero-grid, .two-col, .vinyl-layout, .poster-studio { grid-template-columns: 1fr; }
+  .hero-grid, .two-col, .vinyl-layout, .poster-studio, .lyric-postcard { grid-template-columns: 1fr; }
   .album-grid, .month-grid, .season-grid, .evo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .artist-grid, .extreme-grid, .playlist-grid, .three-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mosaic-grid { grid-template-columns: repeat(6, 1fr); }
 }
 @media (max-width: 680px) {
-  .kpi-grid, .album-grid, .month-grid, .season-grid, .artist-grid, .extreme-grid, .playlist-grid, .evo-grid, .three-col {
+  .kpi-grid, .album-grid, .month-grid, .season-grid, .artist-grid, .extreme-grid, .playlist-grid, .evo-grid, .three-col, .motif-drawer {
     grid-template-columns: 1fr;
   }
   .track-row { grid-template-columns: 28px 44px minmax(0, 1fr) 88px; }

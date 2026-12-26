@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from .library import CoverVault, LibraryIndex, norm_text
+from .lyrics import build_lyrics_section
 
 _K = TypeVar("_K")
 
@@ -1675,6 +1676,13 @@ def build_report_data(
         "longest_streak_end": best_streak_end.isoformat(),
     }
 
+    lyrics_section = build_lyrics_section(
+        song_sec=song_sec,
+        song_plays=song_plays,
+        canonical_song_meta=canonical_song_meta,
+        cover_for_song=cover_for_song,
+    )
+
     meta_out = {
         "generated_at": datetime.now(TZ_SHANGHAI).strftime("%Y-%m-%d %H:%M:%S +08:00"),
         "year": year,
@@ -1710,6 +1718,7 @@ def build_report_data(
         "extremes": extremes,
         "playlists": playlists_out,
         "study": study_section,
+        "lyrics": lyrics_section,
         "evolution": evolution,
         "covers": vault.entries,
     }

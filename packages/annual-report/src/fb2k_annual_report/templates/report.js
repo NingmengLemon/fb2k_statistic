@@ -868,7 +868,206 @@
   }
 
   // -------------------------------------------------------------------------
-  // 09. EVOLUTION & AUDIO DNA
+  // 09. LYRIC ARCHIVES (lemony-lrc-parser)
+  // -------------------------------------------------------------------------
+  const LYR = DATA.lyrics || { available: false };
+  const secLyrics = document.getElementById("sec-lyrics");
+  if (!LYR.available) {
+    secLyrics.style.display = "none";
+    document.querySelector('a.nav-pill[href="#sec-lyrics"]')?.remove();
+  } else {
+    document.getElementById("lyrics-subtitle").textContent =
+      `基于 lemony-lrc-parser 只读解析 ${LYR.files_parsed.toLocaleString()} 份本地 LRC（${LYR.lines_parsed.toLocaleString()} 行，双语占比 ${LYR.bilingual_pct}%），还原你的词曲与意象档案。`;
+
+    // Interactive Bilingual Postcard Stage
+    const stageEl = document.getElementById("lyric-stage");
+    const cards = LYR.postcards || [];
+    let cardIdx = 0;
+
+    function renderPostcard(idx) {
+      if (!cards.length) {
+        stageEl.innerHTML = `<div class="muted">暂无可展示的歌词摘录</div>`;
+        return;
+      }
+      cardIdx = ((idx % cards.length) + cards.length) % cards.length;
+      const item = cards[cardIdx];
+      const c = coverObj(item.cover);
+      if (c) {
+        stageEl.style.setProperty("--lyric-glow", c.glow);
+        stageEl.style.setProperty("--lyric-accent", c.accent);
+      }
+      const credits = [
+        item.lyricists.length ? `作词：${item.lyricists.join(" / ")}` : "",
+        item.composers.length ? `作曲：${item.composers.join(" / ")}` : "",
+      ].filter(Boolean).join(" · ");
+
+      stageEl.innerHTML = `
+        <div class="lyric-postcard">
+          <div>
+            ${coverHtml(item.cover, item.title)}
+            <div style="margin-top:12px;">
+              <div style="font-weight:700;font-size:15.5px;line-height:1.35;">${esc(item.title)}</div>
+              <div class="muted" style="font-size:12.5px;margin-top:2px;">${esc(item.artist)}</div>
+              <div class="mono dim" style="font-size:11px;margin-top:5px;">${item.minutes} 分钟 · ${item.plays} 次</div>
+              ${credits ? `<div class="dim" style="font-size:11px;margin-top:4px;">${esc(credits)}</div>` : ""}
+            </div>
+          </div>
+          <div>
+            <div class="mono" style="font-size:11px;letter-spacing:0.15em;color:var(--lyric-accent,var(--gold));margin-bottom:10px;">
+              LYRIC POSTCARD ${String(cardIdx + 1).padStart(2, "0")} / ${String(cards.length).padStart(2, "0")}${item.has_bilingual ? " · BILINGUAL" : ""}
+            </div>
+            <div class="lyric-lines">
+              ${item.excerpt.map(ln => `
+                <div class="lyric-line-item">
+                  <div class="lyric-ts">[${esc(ln.time)}]</div>
+                  <div class="lyric-orig">${esc(ln.text)}</div>
+                  ${ln.translation ? `<div class="lyric-trans">${esc(ln.translation)}</div>` : ""}
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        </div>
+        <div class="lyric-nav">
+          <div class="lyric-thumbs" id="lyric-thumbs">
+            ${cards.map((p, i) => {
+              const pc = coverObj(p.cover);
+              return `<div class="lyric-thumb ${i === cardIdx ? "active" : ""}" data-lidx="${i}" title="${esc(p.title)}">
+                ${pc ? `<img src="${pc.uri}" alt="" />` : `<div class="cover-fallback" style="font-size:12px;">${esc(p.title.slice(0,1))}</div>`}
+              </div>`;
+            }).join("")}
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn" id="btn-lyric-prev">← 上一笺</button>
+            <button class="btn" id="btn-lyric-rand">随机邂逅</button>
+            <button class="btn btn-accent" id="btn-lyric-next">下一笺 →</button>
+          </div>
+        </div>
+      `;
+      stageEl.querySelector("#lyric-thumbs").addEventListener("click", (e) => {
+        const th = e.target.closest("[data-lidx]");
+        if (th) renderPostcard(Number(th.dataset.lidx));
+      });
+      stageEl.querySelector("#btn-lyric-prev").addEventListener("click", () => renderPostcard(cardIdx - 1));
+      stageEl.querySelector("#btn-lyric-next").addEventListener("click", () => renderPostcard(cardIdx + 1));
+      stageEl.querySelector("#btn-lyric-rand").addEventListener("click", () => {
+        if (cards.length <= 1) return;
+        let next = cardIdx;
+        while (next === cardIdx) next = Math.floor(Math.random() * cards.length);
+        renderPostcard(next);
+      });
+    }
+    renderPostcard(0);
+
+    // Language Spectrum + Macro Lyric Counters
+    const langSpec = LYR.language_spectrum || [];
+    const wordy = LYR.wordiest_track;
+    const inst = LYR.top_instrumental;
+    document.getElementById("lyric-lang-card").innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:baseline;">
+        <div class="serif" style="font-size:19px;font-weight:600;">语种光谱与歌词体量</div>
+        <div class="mono muted" style="font-size:12px;">双语率 ${LYR.bilingual_pct}%</div>
+      </div>
+      <div class="lang-bar">
+        ${langSpec.map(l => `<div style="flex:${Math.max(4, l.pct)};background:${l.color};" title="${esc(l.label)} ${l.pct}% (${l.hours}h)"></div>`).join("")}
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:10px 16px;font-size:12px;margin-bottom:16px;">
+        ${langSpec.map(l => `<span><span class="swatch-dot" style="background:${l.color};display:inline-block;margin-right:5px;"></span>${esc(l.label)} <b class="mono">${l.pct}%</b> <span class="dim mono">(${l.hours}h)</span></span>`).join("")}
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div class="card-flat">
+          <div class="mono" style="font-size:22px;font-weight:700;color:var(--gold);">${(LYR.experienced_chars / 10000).toFixed(1)}<small style="font-size:12px;font-weight:400;color:var(--text-muted)"> 万字</small></div>
+          <div class="muted" style="font-size:12px;">全年耳畔流淌过的歌词总字数</div>
+          <div class="mono dim" style="font-size:11px;margin-top:2px;">约 ${LYR.experienced_lines.toLocaleString()} 行</div>
+        </div>
+        <div class="card-flat">
+          <div class="mono" style="font-size:22px;font-weight:700;color:var(--mobile);">${LYR.tracks_with_lrc.toLocaleString()}<small style="font-size:12px;font-weight:400;color:var(--text-muted)"> 首</small></div>
+          <div class="muted" style="font-size:12px;">已匹配本地 LRC 的年度曲目</div>
+          <div class="mono dim" style="font-size:11px;margin-top:2px;">其中 ${LYR.bilingual_tracks.toLocaleString()} 首含双语翻译</div>
+        </div>
+      </div>
+      ${wordy || inst ? `
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px;">
+          ${wordy ? `<div class="card-flat" style="padding:12px;"><div class="dim" style="font-size:11px;">最密长篇歌词</div><div style="font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;" title="${esc(wordy.title)}">${esc(wordy.title)}</div><div class="mono muted" style="font-size:11px;margin-top:2px;">${wordy.chars.toLocaleString()} 字 · ${wordy.lines} 行</div></div>` : ""}
+          ${inst ? `<div class="card-flat" style="padding:12px;"><div class="dim" style="font-size:11px;">最常听的纯音乐 / 无词伴侣</div><div style="font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;" title="${esc(inst.title)}">${esc(inst.title)}</div><div class="mono muted" style="font-size:11px;margin-top:2px;">${inst.minutes} 分钟 · ${esc(inst.artist)}</div></div>` : ""}
+        </div>
+      ` : ""}
+    `;
+
+    // Interactive Lyric Motif Cloud
+    const motifEl = document.getElementById("lyric-motif-card");
+    const motifs = LYR.motif_cloud || [];
+    const maxW = motifs.length ? Math.max(...motifs.map(m => m.weight)) : 1;
+    const minW = motifs.length ? Math.min(...motifs.map(m => m.weight)) : 0;
+
+    function renderMotifCard(activeIdx) {
+      const active = motifs[activeIdx];
+      motifEl.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:baseline;">
+          <div class="serif" style="font-size:19px;font-weight:600;">高频歌词意象墙</div>
+          <div class="mono dim" style="font-size:11.5px;">点击意象词查看唱到它的歌</div>
+        </div>
+        <div class="motif-cloud" id="motif-cloud">
+          ${motifs.map((m, i) => {
+            const ratio = maxW > minW ? (m.weight - minW) / (maxW - minW) : 0.5;
+            const fs = (13 + ratio * 11).toFixed(1);
+            return `<button class="motif-pill ${i === activeIdx ? "active" : ""}" data-midx="${i}" style="font-size:${fs}px;">
+              ${esc(m.word)} <span class="mono" style="font-size:10.5px;opacity:0.7;">${m.tracks}</span>
+            </button>`;
+          }).join("")}
+        </div>
+        ${active ? `
+          <div class="dim" style="font-size:12px;margin-top:14px;">在 <b>${active.tracks}</b> 首你听过的歌里出现了「<b>${esc(active.word)}</b>」，代表旋律：</div>
+          <div class="motif-drawer">
+            ${active.samples.map(s => `
+              <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                ${coverHtml(s.cover, s.title)}
+                <div style="min-width:0;">
+                  <div style="font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(s.title)}">${esc(s.title)}</div>
+                  <div class="mono dim" style="font-size:11px;">${s.minutes}m</div>
+                </div>
+              </div>
+            `).join("").replace(/class="cover-box "/g, 'class="cover-box" style="width:38px;height:38px;border-radius:7px;" ')}
+          </div>
+        ` : ""}
+      `;
+      motifEl.querySelector("#motif-cloud").addEventListener("click", (e) => {
+        const b = e.target.closest("[data-midx]");
+        if (b) renderMotifCard(Number(b.dataset.midx));
+      });
+    }
+    renderMotifCard(0);
+
+    // Top Lyricists & Top Composers
+    function renderCreatorBoard(containerId, title, badgeTxt, list) {
+      document.getElementById(containerId).innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+          <div class="serif" style="font-size:19px;font-weight:600;">${esc(title)}</div>
+          <span class="badge">${esc(badgeTxt)}</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:9px;">
+          ${list.length ? list.map((c, idx) => `
+            <div class="creator-row">
+              <div class="mono dim" style="width:20px;font-size:12px;font-weight:700;">#${idx + 1}</div>
+              ${coverHtml(c.cover, c.name)}
+              <div style="min-width:0;flex:1;">
+                <div style="font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(c.name)}</div>
+                <div class="dim" style="font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">代表作：${esc(c.top_track)}</div>
+              </div>
+              <div class="mono" style="text-align:right;flex-shrink:0;">
+                <div style="font-size:13.5px;font-weight:700;color:var(--gold);">${c.hours} h</div>
+                <div class="dim" style="font-size:11px;">${c.tracks} 首</div>
+              </div>
+            </div>
+          `).join("") : `<div class="muted" style="font-size:13px;">LRC 中未检测到足够的署名行</div>`}
+        </div>
+      `;
+    }
+    renderCreatorBoard("lyric-lyricists-card", "年度作词人 TOP 6", "FROM LRC CREDITS", LYR.top_lyricists || []);
+    renderCreatorBoard("lyric-composers-card", "年度作曲人 TOP 6", "FROM LRC CREDITS", LYR.top_composers || []);
+  }
+
+  // -------------------------------------------------------------------------
+  // 10. EVOLUTION & AUDIO DNA
   // -------------------------------------------------------------------------
   (() => {
     const evo = DATA.evolution;
@@ -1261,8 +1460,26 @@
         </div>
       `
     },
+    ...(LYR.available && LYR.postcards && LYR.postcards.length ? [{
+      kicker: "10 / LYRIC POSTCARD",
+      glow: coverObj(LYR.postcards[0].cover)?.glow || "#2f2a42",
+      html: `
+        <div>
+          <div class="mono" style="color:#e8b86d;font-size:13px;">全年耳畔流淌过约 ${(LYR.experienced_chars / 10000).toFixed(1)} 万字歌词 · 最高频意象「${esc(LYR.motif_cloud[0]?.word || "-")}」</div>
+          <div style="margin-top:18px;display:flex;flex-direction:column;gap:10px;">
+            ${LYR.postcards[0].excerpt.map(ln => `
+              <div style="border-left:2px solid #e8b86d;padding-left:14px;">
+                <div class="serif" style="font-size:22px;color:#f3efe6;">${esc(ln.text)}</div>
+                ${ln.translation ? `<div style="font-size:14px;color:#a49f96;margin-top:2px;">${esc(ln.translation)}</div>` : ""}
+              </div>
+            `).join("")}
+          </div>
+          <div class="muted" style="font-size:13px;margin-top:16px;">摘自《${esc(LYR.postcards[0].title)}》 · ${esc(LYR.postcards[0].artist)}</div>
+        </div>
+      `
+    }] : []),
     {
-      kicker: `10 / FINALE · ${OV.year}`,
+      kicker: `FINALE · ${OV.year}`,
       glow: coverObj(ex.latest_track.cover)?.glow,
       html: `
         <div>
