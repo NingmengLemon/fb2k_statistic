@@ -52,7 +52,7 @@ from fb2k_statistic.fingerprint import (
     render_groups,
     scan_library,
 )
-from fb2k_statistic.library import LibraryReader
+from fb2k_statistic.library import LibraryReader, backfill_path_identities
 from fb2k_statistic.library.check import check_library
 from fb2k_statistic.logging_setup import configure_logging
 from fb2k_statistic.status import collect_status, render_status
@@ -317,6 +317,29 @@ def command_identity(args: argparse.Namespace, settings: Settings) -> int:
                 if lock is not None:
                     lock.release()
             _print_maintenance(report, json_output=args.json)
+            return 0
+        case "backfill":
+            roots = args.library_roots or settings.library_roots
+            lock = None if args.dry_run else acquire_database_lock(database_url)
+            try:
+                engine = _open_existing_engine(database_url)
+                try:
+                    report = backfill_path_identities(
+                        create_session_factory(engine),
+                        roots=roots,
+                        delimiters=settings.artist_delimiters,
+                        preserved=settings.preserved_artists,
+                        artist_join=settings.artist_join,
+                        dry_run=args.dry_run,
+                    )
+                finally:
+                    engine.dispose()
+            finally:
+                if lock is not None:
+                    lock.release()
+            _print_maintenance(report, json_output=args.json)
+            if args.strict and (report.files_unreadable > 0 or bool(report.ambiguous)):
+                return 1
             return 0
         case _:  # pragma: no cover - argparse enforces the choices
             raise MaintenanceError(f"unknown identity action: {args.identity_action}")
@@ -704,6 +727,27 @@ def build_parser() -> argparse.ArgumentParser:
     merge.add_argument("target", help="track id or exact file path")
     merge.add_argument("--dry-run", action="store_true", help="print the plan only")
     merge.add_argument("--json", action="store_true", help="print machine-readable JSON")
+
+    backfill = identity_commands.add_parser(
+        "backfill",
+        parents=[common],
+        help="link legacy tracks without path identities to verified local audio files",
+    )
+    backfill.add_argument(
+        "--library-root",
+        dest="library_roots",
+        action="append",
+        type=Path,
+        default=None,
+        help="local music folder to scan (repeatable; defaults to configured library_roots)",
+    )
+    backfill.add_argument("--dry-run", action="store_true", help="print the plan only")
+    backfill.add_argument(
+        "--strict",
+        action="store_true",
+        help="exit with code 1 when unreadable files or ambiguous tracks are skipped",
+    )
+    backfill.add_argument("--json", action="store_true", help="print machine-readable JSON")
 
     library = commands.add_parser("library", help="inspect the local music library")
     library_commands = library.add_subparsers(dest="library_action", required=True)

@@ -81,6 +81,7 @@ uv run fb2k-statistic doctor --json
 uv run fb2k-statistic identity conflicts         # 重复曲目、非规范路径、路径碰撞
 uv run fb2k-statistic identity relocate --old D:/Music --new E:/Music --dry-run
 uv run fb2k-statistic identity merge <source> <target> --dry-run
+uv run fb2k-statistic identity backfill --library-root D:/Music --dry-run
 uv run fb2k-statistic library check              # 对比记录与文件标签，默认抽查 200 条
 uv run fb2k-statistic fingerprint scan --limit 50
 uv run fb2k-statistic fingerprint duplicates --json
@@ -104,13 +105,15 @@ uv run fb2k-statistic run --run-for 30           # 跑 30 秒后退出，用于�
 uv run fb2k-statistic identity conflicts
 uv run fb2k-statistic identity relocate --old D:/Music --new E:/Music --dry-run
 uv run fb2k-statistic identity merge <source> <target> --dry-run
+uv run fb2k-statistic identity backfill --library-root D:/Music --dry-run
 ```
 
 - `conflicts` 列出当前元数据相同的多条曲目、未规范化的路径身份、规范化后落到同一路径的身份，以及没有任何身份的曲目。存在条目时退出码为 1。
 - `relocate` 按规范化后的前缀批量改写路径身份，顺带修掉反斜杠或大小写不规范的旧值。目标路径已经属于另一条曲目时整体中止，不会部分写入。
 - `merge` 把 source 的全部片段、会话、身份与指纹移到 target，target 保留自己的标题与艺人，专辑和长度只在 target 为空时用 source 补齐。同一算法两边都有指纹时只保留目标行，报告会给出迁移与丢弃数量。两个参数都可以是 32 位曲目 ID，或库里已有的精确路径。
-- `relocate` 与 `merge` 会先拿数据库锁，采集器在跑时会直接报错；两者都在一个事务里完成，提交前核对曲目、身份、片段、会话与指纹的行数，任何一项对不上都会回滚。
-- 三个命令都支持 `--json`，`relocate` 与 `merge` 另外支持 `--dry-run`。数据库不存在或未初始化时直接报错，不会顺手建一个新库。
+- `backfill` 只读扫描 `--library-root`（或配置中的 `library_roots`）下的音频标签，按与采集器一致的艺人拆分与规范化规则，为尚未绑定路径的历史曲目回填 `kind=path` 身份，并补齐缺失的专辑与曲长；多候选无法通过专辑消歧、多条未绑定曲目争抢同一文件或路径已属他曲时自动跳过，加 `--strict` 在出现不可读文件或歧义条目时以退出码 1 结束。
+- `relocate`、`merge` 与 `backfill`（写入模式）会先拿数据库锁，采集器在跑时会直接报错；写入都在单事务里完成并核对行数，对不上即回滚。
+- 四个命令都支持 `--json`，`relocate`、`merge` 与 `backfill` 另外支持 `--dry-run`。数据库不存在或未初始化时直接报错，不会顺手建一个新库。
 
 ## 曲库直读
 
@@ -213,11 +216,14 @@ track_identities(track_id, kind, value)   # kind: path / metadata / legacy
 play_segments(track_id, started_at, listened_seconds, start_position,
               end_position, end_reason, source, title_at_play,
               artists_at_play, album_at_play, length_at_play, path_at_play,
-              completion, seeked, metadata_source, metadata_mismatch, created_at)
+              completion, seeked, metadata_source, metadata_mismatch,
+              playlist_id, playlist_index, playlist_item_index, playback_mode,
+              created_at)
 play_sessions(id, track_id, started_at, start_position, listened_seconds,
               last_position, last_seen, title_at_play, artists_at_play,
               album_at_play, length_at_play, path_at_play, seeked,
-              metadata_source, metadata_mismatch, created_at)
+              metadata_source, metadata_mismatch, playlist_id, playlist_index,
+              playlist_item_index, playback_mode, created_at)
 track_fingerprints(track_id, algorithm, fingerprint, duration_seconds, path,
                    file_mtime_ns, file_size, created_at)
 ```
@@ -230,7 +236,7 @@ track_fingerprints(track_id, algorithm, fingerprint, duration_seconds, path,
 
 `play_sessions` 是进行中片段的会话日志，每条播放记录一行，正常结束时与对应的 `play_segments` 行在同一事务里切换。它不保存历史，只保存当前这一段；启动时遗留的行会转成 `recovered` 片段。
 
-片段在暂停、切歌、停止、断线、进程退出时结束。暂停会切分成两段，合并会话是下游分析的事，原始观测保持原样。退出前会再请求一次播放器状态，避免终点位置停留在最后一条推送的时刻。
+片段在自然播完（`finished`）、单曲循环回绕（`repeat`）、手动切歌（`switch`）、暂停（`pause`）、停止（`stop`）、休眠中断（`suspend`）、断线（`disconnect`）与进程退出（`shutdown`）时结束。暂停会切分成两段，合并会话是下游分析的事，原始观测保持原样。退出前会再请求一次播放器状态，避免终点位置停留在最后一条推送的时刻。
 
 已知路径优先意味着：两首同名同艺人的文件如果路径不同、且第二个路径尚未见过，会通过元数据回退合并到同一条曲目；但一旦某个路径已经绑定到某条曲目，改标签不会把它改判到别的曲目。
 
