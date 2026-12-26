@@ -19,7 +19,7 @@ def test_banner_lists_paths_without_credentials() -> None:
 
     assert lines[0] == f"fb2k-statistic {__version__}"
     assert "config: config.json" in joined
-    assert "sqlite:///C:/music/playback.db" in joined
+    assert str(Path("C:/music/playback.db")) in joined
     assert "http://127.0.0.1:8880/api" in joined
     assert "listener" not in joined
     assert "topsecret" not in joined

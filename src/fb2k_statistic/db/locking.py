@@ -11,7 +11,7 @@ from pathlib import Path
 
 from filelock import FileLock, Timeout
 
-from fb2k_statistic.db.engine import lock_path_for_url
+from fb2k_statistic.db.engine import DatabaseTarget, lock_path_for_url
 from fb2k_statistic.errors import LockError
 
 
@@ -41,9 +41,9 @@ class DatabaseLock:
         self.release()
 
 
-def acquire_database_lock(database_url: str) -> DatabaseLock | None:
+def acquire_database_lock(database: DatabaseTarget) -> DatabaseLock | None:
     """Lock the SQLite database, or return ``None`` for non-file databases."""
-    lock_path = lock_path_for_url(database_url)
+    lock_path = lock_path_for_url(database)
     if lock_path is None:
         return None
     lock_path.parent.mkdir(parents=True, exist_ok=True)

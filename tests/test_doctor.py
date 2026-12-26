@@ -51,7 +51,7 @@ def factory_for(client: FakeClient) -> ClientFactory:
 def make_settings(tmp_path: Path, *, log_file: str | None = None) -> Settings:
     return Settings(
         api_root="http://127.0.0.1:1/api",
-        database_url=f"sqlite:///{tmp_path / 'doctor.db'}",
+        database_path=str(tmp_path / "doctor.db"),
         log_file=log_file,
     )
 
@@ -121,7 +121,7 @@ def test_pending_session_is_reported(tmp_path: Path, db_path: Path, session_fact
 
     settings = Settings(
         api_root="http://127.0.0.1:1/api",
-        database_url=f"sqlite:///{db_path}",
+        database_path=str(db_path),
         log_file=str(tmp_path / "doctor.log"),
     )
     checks = run_doctor(settings, None, client_factory=factory_for(FakeClient()))
@@ -156,7 +156,7 @@ def test_open_session_of_a_running_collector_is_normal(
 
     settings = Settings(
         api_root="http://127.0.0.1:1/api",
-        database_url=f"sqlite:///{db_path}",
+        database_path=str(db_path),
         log_file=str(tmp_path / "doctor.log"),
     )
     checks = run_doctor(settings, None, client_factory=factory_for(FakeClient()))
@@ -174,7 +174,7 @@ def test_legacy_schema_is_a_failure(tmp_path: Path) -> None:
 
     settings = Settings(
         api_root="http://127.0.0.1:1/api",
-        database_url=f"sqlite:///{db_path}",
+        database_path=str(db_path),
         log_file=str(tmp_path / "doctor.log"),
     )
     checks = run_doctor(settings, None, client_factory=factory_for(FakeClient()))
@@ -216,7 +216,7 @@ def test_unreachable_beefweb_is_a_failure(tmp_path: Path) -> None:
 def test_missing_database_directory_is_a_failure(tmp_path: Path) -> None:
     settings = Settings(
         api_root="http://127.0.0.1:1/api",
-        database_url=f"sqlite:///{tmp_path / 'missing' / 'doctor.db'}",
+        database_path=str(tmp_path / "missing" / "doctor.db"),
         log_file=str(tmp_path / "doctor.log"),
     )
 

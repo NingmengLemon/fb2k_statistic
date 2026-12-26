@@ -17,9 +17,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from fb2k_statistic import __version__
 from fb2k_statistic.config import Settings
 from fb2k_statistic.db.engine import (
+    DatabaseTarget,
     create_db_engine,
     create_session_factory,
     heartbeat_path_for_url,
+    redact_database_url,
     sqlite_path_from_url,
     stop_path_for_url,
 )
@@ -34,7 +36,6 @@ from fb2k_statistic.logging_setup import read_last_error
 from fb2k_statistic.utils.artists import split_artists
 from fb2k_statistic.utils.process import is_process_alive
 from fb2k_statistic.utils.time import local_midnight_utc
-from fb2k_statistic.utils.urls import redact_url
 
 _STALE_FLOOR_SECONDS = 90.0
 
@@ -129,7 +130,7 @@ def collect_status(
 
 
 def collector_status(
-    settings: Settings, database_url: str, *, now: datetime | None = None
+    settings: Settings, database: DatabaseTarget, *, now: datetime | None = None
 ) -> CollectorStatus:
     """Describe the collector process behind a heartbeat file.
 
@@ -139,7 +140,7 @@ def collector_status(
     current = now or datetime.now(UTC)
     if current.tzinfo is None:
         current = current.replace(tzinfo=UTC)
-    heartbeat_path = heartbeat_path_for_url(database_url)
+    heartbeat_path = heartbeat_path_for_url(database)
     heartbeat = read_heartbeat(heartbeat_path)
     if heartbeat is None:
         return CollectorStatus(
@@ -174,14 +175,14 @@ def collector_status(
 def _collect_database(
     settings: Settings,
     config_path: Path | None,
-    database_url: str,
+    database: DatabaseTarget,
     now: datetime,
     errors: list[str],
 ) -> DatabaseStatus:
-    database_path = sqlite_path_from_url(database_url)
+    database_path = sqlite_path_from_url(database)
     exists = database_path is None or database_path.exists()
     status = DatabaseStatus(
-        url=redact_url(database_url),
+        url=redact_database_url(database),
         path=str(database_path) if database_path is not None else None,
         exists=exists,
         schema_version=None,
@@ -191,7 +192,7 @@ def _collect_database(
         return replace(status, schema_version=0, note="database does not exist yet")
 
     try:
-        engine = create_db_engine(database_url)
+        engine = create_db_engine(database)
     except SQLAlchemyError as exc:
         errors.append(f"cannot open database: {exc}")
         return status

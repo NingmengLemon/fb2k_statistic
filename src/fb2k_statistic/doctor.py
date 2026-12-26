@@ -23,7 +23,13 @@ from fb2k_statistic import __version__
 from fb2k_statistic.beefweb import BeefwebClient
 from fb2k_statistic.collector.service import COLUMNS
 from fb2k_statistic.config import Settings
-from fb2k_statistic.db.engine import create_db_engine, create_session_factory, sqlite_path_from_url
+from fb2k_statistic.db.engine import (
+    DatabaseTarget,
+    create_db_engine,
+    create_session_factory,
+    display_database_target,
+    sqlite_path_from_url,
+)
 from fb2k_statistic.db.migrations import (
     SCHEMA_VERSION,
     current_schema_version,
@@ -129,7 +135,7 @@ def _check_database(settings: Settings, config_path: Path | None) -> list[Check]
 
     try:
         version = current_schema_version(engine)
-        location = str(path) if path is not None else redact_url(url)
+        location = display_database_target(url)
         if version == 0:
             if legacy_schema_present(engine):
                 return [
@@ -190,7 +196,7 @@ def _probe_write(engine: Engine) -> str | None:
     return None
 
 
-def _check_journal(engine: Engine, settings: Settings, database_url: str) -> Check:
+def _check_journal(engine: Engine, settings: Settings, database: DatabaseTarget) -> Check:
     try:
         with create_session_factory(engine)() as session:
             pending = int(session.scalar(select(func.count()).select_from(PlaySession)) or 0)
@@ -198,7 +204,7 @@ def _check_journal(engine: Engine, settings: Settings, database_url: str) -> Che
         return Check("recovery", "warn", f"cannot read the session journal: {exc}")
     if not pending:
         return Check("recovery", "ok", "no interrupted sessions")
-    if collector_status(settings, database_url).state == RUNNING:
+    if collector_status(settings, database).state == RUNNING:
         return Check("recovery", "ok", f"{pending} open session(s) belong to the running collector")
     return Check(
         "recovery", "warn", f"{pending} interrupted session(s) will be recovered on next start"

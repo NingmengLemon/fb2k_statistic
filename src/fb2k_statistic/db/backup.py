@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from fb2k_statistic.db.engine import sqlite_path_from_url
+from fb2k_statistic.db.engine import DatabaseTarget, sqlite_path_from_url
 from fb2k_statistic.errors import BackupError
 from fb2k_statistic.utils.time import utcnow
 
@@ -32,13 +32,13 @@ class BackupResult:
 
 
 def backup_database(
-    database_url: str,
+    database: DatabaseTarget,
     *,
     keep: int = 7,
     now: datetime | None = None,
 ) -> BackupResult:
     """Copy the database with SQLite's backup API and verify the copy."""
-    source = sqlite_path_from_url(database_url)
+    source = sqlite_path_from_url(database)
     if source is None:
         raise BackupError("backups require a file-backed SQLite database")
     if not source.is_file():

@@ -21,9 +21,11 @@ from fb2k_statistic.collector.service import COLUMNS, CollectorService, snapshot
 from fb2k_statistic.config import Settings, load_settings
 from fb2k_statistic.db.backup import backup_database
 from fb2k_statistic.db.engine import (
+    DatabaseTarget,
     create_db_engine,
     create_session_factory,
     heartbeat_path_for_url,
+    redact_database_url,
     sqlite_path_from_url,
     stop_path_for_url,
 )
@@ -56,7 +58,6 @@ from fb2k_statistic.library import LibraryReader, backfill_path_identities
 from fb2k_statistic.library.check import check_library
 from fb2k_statistic.logging_setup import configure_logging
 from fb2k_statistic.status import collect_status, render_status
-from fb2k_statistic.utils.urls import redact_url
 
 logger = logging.getLogger(__name__)
 
@@ -244,16 +245,16 @@ def command_doctor(args: argparse.Namespace, settings: Settings) -> int:
     return 1 if failed else 0
 
 
-def _open_existing_engine(database_url: str) -> Engine:
+def _open_existing_engine(database: DatabaseTarget) -> Engine:
     """Open a database that must already exist and be initialized.
 
     ``create_db_engine`` creates a new SQLite file on connect, so a typo in the
-    database URL would otherwise look like an empty library instead of an error.
+    database path would otherwise look like an empty library instead of an error.
     """
-    path = sqlite_path_from_url(database_url)
+    path = sqlite_path_from_url(database)
     if path is not None and not path.exists():
         raise MaintenanceError(f"database does not exist: {path}")
-    engine = create_db_engine(database_url)
+    engine = create_db_engine(database)
     if current_schema_version(engine) == 0:
         engine.dispose()
         raise MaintenanceError(
@@ -593,14 +594,14 @@ def command_db(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
-def _backup_before_upgrade(database_url: str, engine: Engine, settings: Settings) -> None:
+def _backup_before_upgrade(database: DatabaseTarget, engine: Engine, settings: Settings) -> None:
     version = current_schema_version(engine)
     if version <= 0 or version >= SCHEMA_VERSION:
         return
-    if sqlite_path_from_url(database_url) is None:
+    if sqlite_path_from_url(database) is None:
         logger.warning("skipping pre-migration backup: the database is not a SQLite file")
         return
-    result = backup_database(database_url, keep=settings.backup_keep)
+    result = backup_database(database, keep=settings.backup_keep)
     logger.info(
         "backed up schema %s to %s before migrating to %s",
         version,
@@ -651,7 +652,10 @@ def command_config(args: argparse.Namespace, settings: Settings) -> int:
     payload = settings.model_dump(mode="json", exclude={"password", "username"})
     payload["username"] = "***" if settings.username else None
     payload["password"] = "***" if settings.password else None
-    payload["resolved_database_url"] = redact_url(settings.resolve_database_url(args.config))
+    resolved_db_url = settings.resolve_database_url(args.config)
+    resolved_db_path = sqlite_path_from_url(resolved_db_url)
+    payload["resolved_database_path"] = str(resolved_db_path) if resolved_db_path else None
+    payload["resolved_database_url"] = redact_database_url(resolved_db_url)
     resolved_log_file = settings.resolve_log_file(args.config)
     payload["resolved_log_file"] = str(resolved_log_file) if resolved_log_file else None
     print(json.dumps(payload, ensure_ascii=False, indent=2))

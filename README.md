@@ -42,7 +42,7 @@ Copy-Item config.example.json config.json
 | --- | --- | --- |
 | `api_root` | `http://127.0.0.1:8880/api` | beefweb API 根地址 |
 | `username` / `password` | 空 | HTTP Basic 凭据，可留空 |
-| `database_url` | `sqlite:///fb2k_playback_statistic.db` | 相对路径按配置文件所在目录解析 |
+| `database_path` | `fb2k_playback_statistic.db` | SQLite 数据库文件路径，相对路径按配置文件所在目录解析 |
 | `artist_delimiters` | `["/", ","]` | 多艺人字段的分隔符 |
 | `preserved_artists` | `["Leo/need"]` | 名字里含分隔符、不应被拆开的艺人 |
 | `artist_join` | `"|"` | 数据库中多艺人的连接符 |

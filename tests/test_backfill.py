@@ -155,7 +155,7 @@ def test_backfill_requires_existing_root(
 def test_cli_identity_backfill_dry_run_and_strict(tmp_path: Path, capsys) -> None:
     cfg = tmp_path / "config.json"
     cfg.write_text(
-        json.dumps({"database_url": "sqlite:///test.db"}),
+        json.dumps({"database_path": "test.db"}),
         encoding="utf-8",
     )
     assert main(["db", "upgrade", "--config", str(cfg), "--log-level", "ERROR"]) == 0

@@ -7,15 +7,50 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import Engine, create_engine, event
+from sqlalchemy.engine import URL, make_url
 from sqlalchemy.orm import Session, sessionmaker
+
+from fb2k_statistic.utils.urls import redact_url
 
 logger = logging.getLogger(__name__)
 
-_SQLITE_PREFIX = "sqlite:///"
+DatabaseTarget = Path | str | URL
 
 
-def create_db_engine(database_url: str) -> Engine:
-    engine = create_engine(database_url)
+def sqlite_url_for_path(path: Path | str) -> URL:
+    """Build a SQLAlchemy SQLite URL safely from a filesystem path.
+
+    Using :meth:`sqlalchemy.engine.URL.create` preserves characters such as
+    ``#``, ``?`` and ``%`` in Windows paths that string concatenation with
+    ``sqlite:///`` would misinterpret as URL fragments or query strings.
+    """
+    return URL.create(drivername="sqlite", database=str(path))
+
+
+def to_database_url(database: DatabaseTarget) -> URL:
+    """Normalize a filesystem path, URL string or SQLAlchemy URL into a URL."""
+    if isinstance(database, URL):
+        return database
+    if isinstance(database, Path):
+        return sqlite_url_for_path(database)
+    if "://" in database:
+        return make_url(database)
+    return sqlite_url_for_path(database)
+
+
+def redact_database_url(database: DatabaseTarget) -> str:
+    """Render a database URL with any credentials removed."""
+    return redact_url(to_database_url(database).render_as_string(hide_password=True))
+
+
+def display_database_target(database: DatabaseTarget) -> str:
+    """Return a clean display string: filesystem path for SQLite files, else redacted URL."""
+    db_path = sqlite_path_from_url(database)
+    return str(db_path) if db_path is not None else redact_database_url(database)
+
+
+def create_db_engine(database: DatabaseTarget) -> Engine:
+    engine = create_engine(to_database_url(database))
 
     if engine.dialect.name == "sqlite":
 
@@ -38,32 +73,32 @@ def create_session_factory(engine: Engine) -> sessionmaker[Session]:
     return sessionmaker(bind=engine, expire_on_commit=False)
 
 
-def sqlite_path_from_url(database_url: str) -> Path | None:
-    """Return the file behind a SQLite URL, or ``None`` for other databases."""
-    if not database_url.startswith(_SQLITE_PREFIX):
+def sqlite_path_from_url(database: DatabaseTarget) -> Path | None:
+    """Return the file behind a SQLite target, or ``None`` for non-file databases."""
+    url = to_database_url(database)
+    if url.get_backend_name() != "sqlite":
         return None
-    raw_path = database_url[len(_SQLITE_PREFIX) :]
-    if not raw_path or raw_path == ":memory:":
+    if not url.database or url.database == ":memory:":
         return None
-    return Path(raw_path)
+    return Path(url.database)
 
 
-def lock_path_for_url(database_url: str) -> Path | None:
-    database_path = sqlite_path_from_url(database_url)
+def lock_path_for_url(database: DatabaseTarget) -> Path | None:
+    database_path = sqlite_path_from_url(database)
     if database_path is None:
         return None
     return database_path.with_name(f"{database_path.name}.lock")
 
 
-def stop_path_for_url(database_url: str) -> Path | None:
-    database_path = sqlite_path_from_url(database_url)
+def stop_path_for_url(database: DatabaseTarget) -> Path | None:
+    database_path = sqlite_path_from_url(database)
     if database_path is None:
         return None
     return database_path.with_name(f"{database_path.name}.stop")
 
 
-def heartbeat_path_for_url(database_url: str) -> Path | None:
-    database_path = sqlite_path_from_url(database_url)
+def heartbeat_path_for_url(database: DatabaseTarget) -> Path | None:
+    database_path = sqlite_path_from_url(database)
     if database_path is None:
         return None
     return database_path.with_name(f"{database_path.name}.heartbeat")

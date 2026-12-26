@@ -61,20 +61,63 @@ def test_env_overrides_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert settings.api_root == "http://from-env/api"
 
 
-def test_relative_sqlite_url_resolves_against_config_dir(tmp_path: Path) -> None:
-    path = write_config(tmp_path, {"database_url": "sqlite:///data/db.sqlite"})
+def test_relative_database_path_resolves_against_config_dir(tmp_path: Path) -> None:
+    path = write_config(tmp_path, {"database_path": "data/db.sqlite"})
     settings = load_settings(path)
 
-    resolved = settings.resolve_database_url(path)
-    assert resolved == f"sqlite:///{(tmp_path / 'data' / 'db.sqlite').resolve()}"
+    expected = (tmp_path / "data" / "db.sqlite").resolve()
+    assert settings.resolve_database_path(path) == expected
+    resolved_url = settings.resolve_database_url(path)
+    assert resolved_url.drivername == "sqlite"
+    assert resolved_url.database == str(expected)
 
 
-def test_absolute_sqlite_url_is_untouched(tmp_path: Path) -> None:
-    absolute = f"sqlite:///{(tmp_path / 'db.sqlite').as_posix()}"
-    path = write_config(tmp_path, {"database_url": absolute})
+def test_absolute_database_path_is_untouched(tmp_path: Path) -> None:
+    absolute = (tmp_path / "db.sqlite").resolve()
+    path = write_config(tmp_path, {"database_path": str(absolute)})
     settings = load_settings(path)
 
-    assert settings.resolve_database_url(path) == absolute
+    assert settings.resolve_database_path(path) == absolute
+    assert settings.resolve_database_url(path).database == str(absolute)
+
+
+def test_database_path_rejects_url_syntax(tmp_path: Path) -> None:
+    path = write_config(tmp_path, {"database_path": "sqlite:///data/db.sqlite"})
+    with pytest.raises(ValidationError, match="filesystem path"):
+        load_settings(path)
+
+
+def test_database_path_handles_special_url_characters(tmp_path: Path) -> None:
+    from fb2k_statistic.db.engine import (
+        create_db_engine,
+        sqlite_path_from_url,
+        sqlite_url_for_path,
+    )
+    from fb2k_statistic.db.migrations import SCHEMA_VERSION, upgrade_schema
+
+    # Pure URL roundtrip covers `?`, `#`, and `%` even on Windows where `?` is invalid on disk
+    query_like = sqlite_url_for_path("C:/music/what?why#100%.db")
+    assert sqlite_path_from_url(query_like) == Path("C:/music/what?why#100%.db")
+
+    # `:memory:` returns None from resolve_database_path and keeps `:memory:` in the URL
+    mem = Settings(database_path=":memory:")
+    assert mem.resolve_database_path(tmp_path / "config.json") is None
+    assert mem.resolve_database_url(tmp_path / "config.json").database == ":memory:"
+
+    tricky_dir = tmp_path / "100% #music"
+    tricky_dir.mkdir()
+    db_file = tricky_dir / "stats #1.db"
+    path = write_config(tmp_path, {"database_path": str(db_file)})
+    settings = load_settings(path)
+
+    url = settings.resolve_database_url(path)
+    assert sqlite_path_from_url(url) == db_file.resolve()
+    engine = create_db_engine(url)
+    try:
+        assert upgrade_schema(engine) == SCHEMA_VERSION
+    finally:
+        engine.dispose()
+    assert db_file.is_file()
 
 
 def test_relative_log_file_resolves_against_config_dir(tmp_path: Path) -> None:

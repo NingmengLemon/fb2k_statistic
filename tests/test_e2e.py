@@ -26,7 +26,7 @@ async def fake() -> AsyncIterator[FakeBeefweb]:
 def make_settings(*, retry_interval: float = 0.05) -> Settings:
     return Settings(
         api_root="http://127.0.0.1:1/api",
-        database_url="sqlite:///unused.db",
+        database_path="unused.db",
         retry_interval=retry_interval,
         max_retry_interval=1.0,
         request_timeout=2.0,

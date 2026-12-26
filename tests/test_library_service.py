@@ -32,7 +32,7 @@ class FakeReader:
 def make_settings() -> Settings:
     return Settings(
         api_root="http://127.0.0.1:1/api",
-        database_url="sqlite:///unused.db",
+        database_path="unused.db",
         artist_delimiters=["/", ","],
         preserved_artists=["Leo/need"],
     )

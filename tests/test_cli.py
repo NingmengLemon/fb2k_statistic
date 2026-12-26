@@ -22,7 +22,7 @@ def write_config(tmp_path: Path, data: dict[str, object]) -> Path:
 
 
 def prepare_identity_db(tmp_path: Path) -> Path:
-    config = write_config(tmp_path, {"database_url": "sqlite:///identity.db"})
+    config = write_config(tmp_path, {"database_path": "identity.db"})
     assert main(["db", "upgrade", "--config", str(config), "--log-level", "ERROR"]) == 0
     engine = create_db_engine(f"sqlite:///{tmp_path / 'identity.db'}")
     with create_session_factory(engine)() as session:
@@ -35,7 +35,7 @@ def prepare_identity_db(tmp_path: Path) -> Path:
 
 
 def prepare_export_db(tmp_path: Path) -> Path:
-    config = write_config(tmp_path, {"database_url": "sqlite:///export.db"})
+    config = write_config(tmp_path, {"database_path": "export.db"})
     assert main(["db", "upgrade", "--config", str(config), "--log-level", "ERROR"]) == 0
     engine = create_db_engine(f"sqlite:///{tmp_path / 'export.db'}")
     with create_session_factory(engine)() as session:
@@ -111,7 +111,7 @@ def test_fingerprint_scan_reports_a_missing_fpcalc(tmp_path: Path, capsys) -> No
     config = write_config(
         tmp_path,
         {
-            "database_url": "sqlite:///fingerprint.db",
+            "database_path": "fingerprint.db",
             "fpcalc_path": "fb2k-statistic-no-such-fpcalc",
         },
     )
@@ -126,7 +126,7 @@ def test_fingerprint_commands_on_an_empty_database(tmp_path: Path, capsys) -> No
     config = write_config(
         tmp_path,
         {
-            "database_url": "sqlite:///fingerprint.db",
+            "database_path": "fingerprint.db",
             "fpcalc_path": sys.executable,
         },
     )
@@ -158,7 +158,7 @@ def test_fingerprint_commands_on_an_empty_database(tmp_path: Path, capsys) -> No
 
 
 def test_backup_create_and_database_check(tmp_path: Path, capsys) -> None:
-    config = write_config(tmp_path, {"database_url": "sqlite:///ops.db"})
+    config = write_config(tmp_path, {"database_path": "ops.db"})
     assert main(["db", "upgrade", "--config", str(config), "--log-level", "ERROR"]) == 0
     capsys.readouterr()
 
@@ -176,13 +176,13 @@ def test_backup_create_and_database_check(tmp_path: Path, capsys) -> None:
     assert check_payload["ok"] is True
     assert check_payload["integrity"] == ["ok"]
 
-    missing = write_config(tmp_path, {"database_url": "sqlite:///missing.db"})
+    missing = write_config(tmp_path, {"database_path": "missing.db"})
     assert main(["db", "check", "--config", str(missing), "--log-level", "ERROR"]) == 2
     assert not (tmp_path / "missing.db").exists()
 
 
 def test_db_upgrade_backs_up_an_older_schema(tmp_path: Path, capsys) -> None:
-    config = write_config(tmp_path, {"database_url": "sqlite:///old.db"})
+    config = write_config(tmp_path, {"database_path": "old.db"})
     assert main(["db", "upgrade", "--config", str(config), "--log-level", "ERROR"]) == 0
     capsys.readouterr()
 
@@ -240,7 +240,7 @@ def test_missing_config_returns_error(tmp_path: Path) -> None:
 
 
 def test_db_version_reports_zero_for_fresh_database(tmp_path: Path, capsys) -> None:
-    config = write_config(tmp_path, {"database_url": "sqlite:///fresh.db"})
+    config = write_config(tmp_path, {"database_path": "fresh.db"})
 
     code = main(["db", "version", "--config", str(config), "--log-level", "ERROR"])
 
@@ -249,7 +249,7 @@ def test_db_version_reports_zero_for_fresh_database(tmp_path: Path, capsys) -> N
 
 
 def test_db_upgrade_creates_schema(tmp_path: Path, capsys) -> None:
-    config = write_config(tmp_path, {"database_url": "sqlite:///fresh.db"})
+    config = write_config(tmp_path, {"database_path": "fresh.db"})
 
     assert main(["db", "upgrade", "--config", str(config), "--log-level", "ERROR"]) == 0
     assert (tmp_path / "fresh.db").exists()
@@ -259,7 +259,7 @@ def test_db_upgrade_creates_schema(tmp_path: Path, capsys) -> None:
 
 
 def test_stop_command_writes_stop_file(tmp_path: Path) -> None:
-    config = write_config(tmp_path, {"database_url": "sqlite:///fresh.db"})
+    config = write_config(tmp_path, {"database_path": "fresh.db"})
 
     assert main(["stop", "--config", str(config), "--log-level", "ERROR"]) == 0
     assert (tmp_path / "fresh.db.stop").exists()
@@ -281,9 +281,7 @@ def test_invalid_log_level_returns_error(tmp_path: Path) -> None:
 
 
 def test_status_json_reports_a_missing_database(tmp_path: Path, capsys) -> None:
-    config = write_config(
-        tmp_path, {"database_url": "sqlite:///fresh.db", "log_file": "status.log"}
-    )
+    config = write_config(tmp_path, {"database_path": "fresh.db", "log_file": "status.log"})
 
     code = main(["status", "--config", str(config), "--json", "--log-level", "ERROR"])
 
@@ -297,7 +295,7 @@ def test_status_json_reports_a_missing_database(tmp_path: Path, capsys) -> None:
 def test_doctor_returns_checks_and_exit_code(
     tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    config = write_config(tmp_path, {"database_url": "sqlite:///fresh.db"})
+    config = write_config(tmp_path, {"database_path": "fresh.db"})
 
     def fake_doctor(settings: object, config_path: object) -> list[Check]:
         return [Check("config", "ok", "fine")]
@@ -315,7 +313,7 @@ def test_doctor_returns_checks_and_exit_code(
 def test_doctor_exits_non_zero_on_a_failed_check(
     tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    config = write_config(tmp_path, {"database_url": "sqlite:///fresh.db"})
+    config = write_config(tmp_path, {"database_path": "fresh.db"})
 
     def fake_doctor(settings: object, config_path: object) -> list[Check]:
         return [Check("beefweb", "fail", "unreachable")]
@@ -374,7 +372,7 @@ def test_identity_relocate_dry_run_does_not_change_the_database(tmp_path: Path, 
 
 def test_library_check_json_on_an_empty_database(tmp_path: Path, capsys) -> None:
     pytest.importorskip("tinytag")
-    config = write_config(tmp_path, {"database_url": "sqlite:///library.db"})
+    config = write_config(tmp_path, {"database_path": "library.db"})
     assert main(["db", "upgrade", "--config", str(config), "--log-level", "ERROR"]) == 0
     capsys.readouterr()
 
@@ -387,7 +385,7 @@ def test_library_check_json_on_an_empty_database(tmp_path: Path, capsys) -> None
 
 
 def test_identity_commands_refuse_a_missing_database(tmp_path: Path, capsys) -> None:
-    config = write_config(tmp_path, {"database_url": "sqlite:///absent.db"})
+    config = write_config(tmp_path, {"database_path": "absent.db"})
     commands = [
         ["identity", "conflicts"],
         ["identity", "relocate", "--old", "D:/Music", "--new", "E:/Music"],
@@ -403,7 +401,7 @@ def test_identity_commands_refuse_a_missing_database(tmp_path: Path, capsys) -> 
 
 
 def test_library_check_rejects_a_non_positive_limit(tmp_path: Path, capsys) -> None:
-    config = write_config(tmp_path, {"database_url": "sqlite:///library.db"})
+    config = write_config(tmp_path, {"database_path": "library.db"})
 
     with pytest.raises(SystemExit) as excinfo:
         main(["library", "check", "--limit", "0", "--config", str(config), "--log-level", "ERROR"])

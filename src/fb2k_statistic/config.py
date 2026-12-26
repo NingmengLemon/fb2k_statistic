@@ -19,6 +19,9 @@ from pydantic_settings import (
     PydanticBaseSettingsSource,
     SettingsConfigDict,
 )
+from sqlalchemy.engine import URL
+
+from fb2k_statistic.db.engine import sqlite_url_for_path
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
@@ -41,7 +44,7 @@ class Settings(BaseSettings):
     username: str | None = None
     password: SecretStr | None = None
 
-    database_url: str = "sqlite:///fb2k_playback_statistic.db"
+    database_path: str = "fb2k_playback_statistic.db"
 
     artist_delimiters: list[str] = Field(
         default_factory=lambda: ["/", ","],
@@ -80,6 +83,18 @@ class Settings(BaseSettings):
             raise ValueError("api_root must not be empty")
         return value
 
+    @field_validator("database_path")
+    @classmethod
+    def _validate_database_path(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("database_path must not be empty")
+        if "://" in value:
+            raise ValueError(
+                "database_path must be a filesystem path, not a URL (remove the sqlite:/// prefix)"
+            )
+        return value
+
     @field_validator("artist_delimiters")
     @classmethod
     def _require_delimiters(cls, value: list[str]) -> list[str]:
@@ -116,21 +131,26 @@ class Settings(BaseSettings):
     def password_value(self) -> str | None:
         return self.password.get_secret_value() if self.password else None
 
-    def resolve_database_url(self, config_path: Path | None = None) -> str:
-        """Resolve a relative SQLite URL against the config file directory.
+    def resolve_database_path(self, config_path: Path | None = None) -> Path | None:
+        """Resolve a relative database file path against the config file directory.
 
+        Returns ``None`` for an in-memory SQLite database (``:memory:``).
         Relative database paths are otherwise resolved against the process
         working directory, which silently creates a second database when the
         collector is started from somewhere else.
         """
-        prefix = "sqlite:///"
-        if not self.database_url.startswith(prefix):
-            return self.database_url
-        raw_path = self.database_url[len(prefix) :]
-        if raw_path == ":memory:" or Path(raw_path).is_absolute():
-            return self.database_url
+        if self.database_path == ":memory:":
+            return None
+        path = Path(self.database_path).expanduser()
+        if path.is_absolute():
+            return path
         base = config_path.parent if config_path else Path.cwd()
-        return f"{prefix}{(base / raw_path).resolve()}"
+        return (base / path).resolve()
+
+    def resolve_database_url(self, config_path: Path | None = None) -> URL:
+        """Build a SQLAlchemy SQLite URL for the configured database path."""
+        resolved = self.resolve_database_path(config_path)
+        return sqlite_url_for_path(":memory:" if resolved is None else resolved)
 
     def resolve_log_file(self, config_path: Path | None = None) -> Path | None:
         """Resolve a relative log path against the config file directory."""

@@ -41,7 +41,7 @@ def test_backoff_doubles_and_caps() -> None:
 def make_settings(*, record_threshold: float = 0.0) -> Settings:
     return Settings(
         api_root="http://127.0.0.1:1/api",
-        database_url="sqlite:///unused.db",
+        database_path="unused.db",
         record_threshold=record_threshold,
     )
 

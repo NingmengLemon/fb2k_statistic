@@ -29,7 +29,7 @@ def make_settings(
 ) -> Settings:
     return Settings(
         api_root="http://127.0.0.1:1/api",
-        database_url=f"sqlite:///{db_path}",
+        database_path=str(db_path),
         log_file=log_file,
         heartbeat_interval=heartbeat_interval,
     )

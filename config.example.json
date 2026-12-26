@@ -2,7 +2,7 @@
   "api_root": "http://127.0.0.1:8880/api",
   "username": null,
   "password": null,
-  "database_url": "sqlite:///fb2k_playback_statistic.db",
+  "database_path": "fb2k_playback_statistic.db",
   "artist_delimiters": ["/", ","],
   "preserved_artists": ["Leo/need"],
   "artist_join": "|",
