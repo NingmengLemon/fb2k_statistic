@@ -69,12 +69,30 @@ def _apply_v5(connection: Connection) -> None:
     table.create(bind=connection, checkfirst=True)
 
 
+_CONTEXT_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("playlist_id", "VARCHAR(128)"),
+    ("playlist_index", "INTEGER"),
+    ("playlist_item_index", "INTEGER"),
+    ("playback_mode", "VARCHAR(64)"),
+)
+
+
+def _apply_v6(connection: Connection) -> None:
+    _add_missing_columns(connection, "play_segments", _CONTEXT_COLUMNS)
+    _add_missing_columns(connection, "play_sessions", _CONTEXT_COLUMNS)
+    # Normalize legacy SQLAlchemy JSON literal 'null' strings into real SQL NULLs.
+    for table in ("play_segments", "play_sessions"):
+        for col in ("artists_at_play", "metadata_mismatch"):
+            connection.exec_driver_sql(f"UPDATE {table} SET {col} = NULL WHERE {col} = 'null'")
+
+
 MIGRATIONS: tuple[tuple[int, Callable[[Connection], None]], ...] = (
     (1, _apply_v1),
     (2, _apply_v2),
     (3, _apply_v3),
     (4, _apply_v4),
     (5, _apply_v5),
+    (6, _apply_v6),
 )
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 

@@ -510,3 +510,45 @@ async def test_heartbeat_marks_running_then_stopped(
     stopped = read_heartbeat(heartbeat_path)
     assert stopped is not None
     assert stopped.state == STOPPED
+
+
+def test_player_state_playback_mode_and_sentinel_normalization() -> None:
+    # Handles enum playbackOrder, arbitrary string/float options, and null enumNames without failing
+    state = PlayerState.model_validate(
+        {
+            "playbackState": "playing",
+            "activeItem": {
+                "playlistId": "",
+                "playlistIndex": -1,
+                "index": -1,
+                "position": 12.0,
+                "duration": 180.0,
+                "columns": COLUMNS,
+            },
+            "options": [
+                {"id": "customText", "type": "string", "value": "abc", "enumNames": None},
+                {
+                    "id": "playbackOrder",
+                    "name": "Playback order",
+                    "type": "enum",
+                    "value": 2,
+                    "enumNames": ["Default", "Repeat (playlist)", "Repeat (track)"],
+                },
+            ],
+        }
+    )
+    assert state.resolved_playback_mode == "Repeat (track)"
+    snap = snapshot_from_player(state, make_settings())
+    assert snap.context.playlist_id is None
+    assert snap.context.playlist_index is None
+    assert snap.context.playlist_item_index is None
+    assert snap.context.playback_mode == "Repeat (track)"
+
+    legacy_state = PlayerState.model_validate(
+        {
+            "playbackState": "playing",
+            "playbackMode": 1,
+            "playbackModes": ["Default", "Shuffle (tracks)"],
+        }
+    )
+    assert legacy_state.resolved_playback_mode == "Shuffle (tracks)"

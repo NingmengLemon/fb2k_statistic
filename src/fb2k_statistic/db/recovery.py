@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from fb2k_statistic.db.models import PlaySession, Track
 from fb2k_statistic.db.repository import TrackRepository
-from fb2k_statistic.domain import TrackMetadata
+from fb2k_statistic.domain import PlaybackContext, TrackMetadata
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +70,12 @@ def recover_open_sessions(
                 seeked=row.seeked,
                 metadata_source=row.metadata_source or "fb2k",
                 metadata_mismatch=tuple(row.metadata_mismatch or ()),
+                context=PlaybackContext(
+                    playlist_id=row.playlist_id,
+                    playlist_index=row.playlist_index,
+                    playlist_item_index=row.playlist_item_index,
+                    playback_mode=row.playback_mode,
+                ),
                 session_id=row.id,
                 started_at=row.started_at,
                 listened_seconds=listened,

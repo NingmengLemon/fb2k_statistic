@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
 
@@ -11,7 +11,16 @@ from fb2k_statistic.utils.identity import metadata_identity, normalize_path
 PlaybackState = Literal["stopped", "playing", "paused"]
 IdentityKind = Literal["path", "metadata", "legacy"]
 SegmentEndReason = Literal[
-    "switch", "pause", "stop", "disconnect", "shutdown", "legacy", "recovered"
+    "switch",
+    "finished",
+    "repeat",
+    "suspend",
+    "pause",
+    "stop",
+    "disconnect",
+    "shutdown",
+    "legacy",
+    "recovered",
 ]
 
 
@@ -63,6 +72,33 @@ class TrackMetadata:
 
 
 @dataclass(frozen=True, slots=True)
+class PlaybackContext:
+    """Playlist position and playback order captured alongside a play."""
+
+    playlist_id: str | None = None
+    playlist_index: int | None = None
+    playlist_item_index: int | None = None
+    playback_mode: str | None = None
+
+    def merge(self, newer: PlaybackContext) -> PlaybackContext:
+        """Fill fields with non-None values from ``newer`` while keeping prior context."""
+        return PlaybackContext(
+            playlist_id=newer.playlist_id if newer.playlist_id is not None else self.playlist_id,
+            playlist_index=(
+                newer.playlist_index if newer.playlist_index is not None else self.playlist_index
+            ),
+            playlist_item_index=(
+                newer.playlist_item_index
+                if newer.playlist_item_index is not None
+                else self.playlist_item_index
+            ),
+            playback_mode=(
+                newer.playback_mode if newer.playback_mode is not None else self.playback_mode
+            ),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class PlaybackSnapshot:
     """A single observation of the player state."""
 
@@ -74,6 +110,7 @@ class PlaybackSnapshot:
     wall_time: datetime
     metadata_source: str = "fb2k"
     metadata_mismatch: tuple[str, ...] = ()
+    context: PlaybackContext = field(default_factory=PlaybackContext)
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,8 +118,8 @@ class OpenPlaySession:
     """A segment that is still being listened to.
 
     The collector mirrors this state into ``play_sessions`` so that a finished
-    segment survives a hard kill. ``last_position`` is the last observed
-    playback position, not the final one.
+    segment survives a hard kill. ``last_position`` is the estimated playback
+    position at the checkpoint, not necessarily the final one.
     """
 
     id: str
@@ -95,6 +132,7 @@ class OpenPlaySession:
     seeked: bool = False
     metadata_source: str = "fb2k"
     metadata_mismatch: tuple[str, ...] = ()
+    context: PlaybackContext = field(default_factory=PlaybackContext)
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,3 +149,4 @@ class CompletedSegment:
     seeked: bool = False
     metadata_source: str = "fb2k"
     metadata_mismatch: tuple[str, ...] = ()
+    context: PlaybackContext = field(default_factory=PlaybackContext)

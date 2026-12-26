@@ -22,6 +22,7 @@ from fb2k_statistic.db.repository import TrackRepository
 from fb2k_statistic.domain import (
     CompletedSegment,
     OpenPlaySession,
+    PlaybackContext,
     PlaybackSnapshot,
     TrackKey,
     TrackMetadata,
@@ -81,6 +82,14 @@ def snapshot_from_player(
                 path=_clean(fields["%path%"]),
             )
 
+    playlist_id = active.playlist_id.strip() if active.playlist_id else None
+    playlist_index = (
+        active.playlist_index
+        if active.playlist_index is not None and active.playlist_index >= 0
+        else None
+    )
+    playlist_item_index = active.index if active.index is not None and active.index >= 0 else None
+
     return PlaybackSnapshot(
         state=player.playback_state,
         metadata=metadata,
@@ -88,6 +97,12 @@ def snapshot_from_player(
         duration=active.duration,
         monotonic=monotonic_fn(),
         wall_time=now_fn(),
+        context=PlaybackContext(
+            playlist_id=playlist_id or None,
+            playlist_index=playlist_index,
+            playlist_item_index=playlist_item_index,
+            playback_mode=player.resolved_playback_mode,
+        ),
     )
 
 

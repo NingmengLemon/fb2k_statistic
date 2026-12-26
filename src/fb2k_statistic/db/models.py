@@ -12,6 +12,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -76,14 +77,22 @@ class PlaySegment(Base):
     end_reason: Mapped[str] = mapped_column(String(16), nullable=False)
     source: Mapped[str] = mapped_column(String(16), nullable=False, default="collector")
     title_at_play: Mapped[str | None] = mapped_column(String(512), nullable=True)
-    artists_at_play: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    artists_at_play: Mapped[list[str] | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
     album_at_play: Mapped[str | None] = mapped_column(String(512), nullable=True)
     length_at_play: Mapped[float | None] = mapped_column(Float, nullable=True)
     path_at_play: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     completion: Mapped[float | None] = mapped_column(Float, nullable=True)
     seeked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     metadata_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
-    metadata_mismatch: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    metadata_mismatch: Mapped[list[str] | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
+    playlist_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    playlist_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    playlist_item_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    playback_mode: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
     track: Mapped[Track] = relationship(back_populates="segments")
@@ -110,13 +119,21 @@ class PlaySession(Base):
     last_position: Mapped[float | None] = mapped_column(Float, nullable=True)
     last_seen: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
     title_at_play: Mapped[str | None] = mapped_column(String(512), nullable=True)
-    artists_at_play: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    artists_at_play: Mapped[list[str] | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
     album_at_play: Mapped[str | None] = mapped_column(String(512), nullable=True)
     length_at_play: Mapped[float | None] = mapped_column(Float, nullable=True)
     path_at_play: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     seeked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     metadata_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
-    metadata_mismatch: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    metadata_mismatch: Mapped[list[str] | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
+    playlist_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    playlist_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    playlist_item_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    playback_mode: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
     track: Mapped[Track] = relationship()

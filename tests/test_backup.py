@@ -28,7 +28,7 @@ def test_backup_copies_rows_and_verifies(
     with sqlite3.connect(str(result.path)) as connection:
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert connection.execute("select count(*) from tracks").fetchone()[0] == 1
-        assert connection.execute("select version from schema_version").fetchone()[0] == 5
+        assert connection.execute("select version from schema_version").fetchone()[0] == 6
 
 
 def test_retention_keeps_the_newest_backups(

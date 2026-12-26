@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from fb2k_statistic.db.models import PlaySegment, PlaySession
+from fb2k_statistic.db.models import PlaySegment, PlaySession, Track
 from fb2k_statistic.db.recovery import recover_open_sessions
 from fb2k_statistic.db.repository import TrackRepository
 from fb2k_statistic.domain import OpenPlaySession, TrackMetadata
@@ -93,3 +93,41 @@ def test_session_below_threshold_is_discarded(
     with session_factory() as session:
         assert session.scalar(select(func.count()).select_from(PlaySegment)) == 0
         assert session.scalar(select(func.count()).select_from(PlaySession)) == 0
+
+
+def test_recovery_preserves_playlist_context_and_playback_mode(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        track = Track(id="c" * 32, title="Song", artists="A")
+        session.add(track)
+        session.flush()
+        session.add(
+            PlaySession(
+                id="d" * 32,
+                track_id=track.id,
+                started_at=datetime(2026, 6, 1, 10, 0, 0),
+                start_position=0.0,
+                listened_seconds=45.0,
+                last_position=45.0,
+                last_seen=datetime(2026, 6, 1, 10, 0, 45),
+                title_at_play="Song",
+                artists_at_play=["A"],
+                playlist_id="p7",
+                playlist_index=1,
+                playlist_item_index=12,
+                playback_mode="Shuffle (tracks)",
+            )
+        )
+        session.commit()
+
+    report = recover_open_sessions(session_factory)
+    assert report.recovered == 1
+
+    with session_factory() as session:
+        seg = session.get(PlaySegment, "d" * 32)
+        assert seg is not None
+        assert seg.playlist_id == "p7"
+        assert seg.playlist_index == 1
+        assert seg.playlist_item_index == 12
+        assert seg.playback_mode == "Shuffle (tracks)"
