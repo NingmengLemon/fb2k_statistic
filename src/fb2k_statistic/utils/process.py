@@ -8,13 +8,14 @@ it. The Windows branch queries the process handle instead.
 from __future__ import annotations
 
 import os
+import sys
 
 
 def is_process_alive(pid: int) -> bool | None:
     """Return whether a process is running, or ``None`` if it cannot be known."""
     if pid <= 0:
         return None
-    if os.name == "nt":
+    if sys.platform == "win32":
         return _is_process_alive_windows(pid)
     try:
         os.kill(pid, 0)
@@ -26,6 +27,8 @@ def is_process_alive(pid: int) -> bool | None:
 
 
 def _is_process_alive_windows(pid: int) -> bool | None:
+    if sys.platform != "win32":
+        return None
     import ctypes
 
     process_query_limited_information = 0x1000
