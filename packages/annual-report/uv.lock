@@ -34,7 +34,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "lemony-lrc-parser", specifier = ">=0.6.0" },
+    { name = "lemony-lrc-parser", specifier = ">=0.7.0" },
     { name = "pillow", specifier = ">=11.0" },
     { name = "tinytag", specifier = ">=2.3" },
 ]
@@ -57,14 +57,14 @@ wheels = [
 
 [[package]]
 name = "lemony-lrc-parser"
-version = "0.6.0"
+version = "0.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5b/9d/5e3b0bca7e8f853eae8bfb1207f21442ad3272186baf07161c4d81f1d951/lemony_lrc_parser-0.6.0.tar.gz", hash = "sha256:ac3a1d5f1f9a34f6f4b66e68ff5a0361a30b82d623629e7d1fcae8f7fdc843f2", size = 254682, upload-time = "2026-12-04T22:44:43.069Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a5/30/d4f856aa74506a9fa5d09ea2dedc55545d0c3de68e094340e0569e58aa38/lemony_lrc_parser-0.7.0.tar.gz", hash = "sha256:58667a28c82db10155871a6fc362f274f9075b4cf1d20eab6fa876134d4e2e72", size = 252147, upload-time = "2026-12-29T03:46:13.385Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8f/60/30dc6bcc2d4a0fe11c28e472fa9e643e029bd586b7f9a2baab87598c4073/lemony_lrc_parser-0.6.0-py3-none-any.whl", hash = "sha256:b45942d8bb8fc3a7b3f6f48b355f6dca086a957528f7075778accdd85875bbd0", size = 81866, upload-time = "2026-12-04T22:44:41.994Z" },
+    { url = "https://files.pythonhosted.org/packages/03/eb/895c8b51efe783f87df25569b26947e773ad4a2308a6c865ae40da345424/lemony_lrc_parser-0.7.0-py3-none-any.whl", hash = "sha256:b292581765a57e48e26897c920c68eeee0bd38f8ae2481ccbb89d451794fb6ec", size = 76886, upload-time = "2026-12-29T03:46:12.457Z" },
 ]
 
 [[package]]

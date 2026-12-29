@@ -7,7 +7,7 @@ license = { text = "MIT" }
 authors = [{ name = "NingmengLemon" }]
 requires-python = ">=3.12"
 dependencies = [
-    "lemony-lrc-parser>=0.6.0",
+    "lemony-lrc-parser>=0.7.0",
     "pillow>=11.0",
     "tinytag>=2.3",
 ]

@@ -8,8 +8,6 @@ the annual listening report.
 
 from __future__ import annotations
 
-import contextlib
-import io
 import math
 import re
 from collections import Counter, defaultdict
@@ -343,10 +341,8 @@ def parse_lrc_file(path: Path) -> ParsedLrcInfo | None:
     raw_text = _decode_lrc(path)
     if not raw_text or not raw_text.strip():
         return None
-    sink = io.StringIO()
     try:
-        with contextlib.redirect_stdout(sink):
-            lyrics, _report = llp.parse_with_report(raw_text)
+        lyrics, _report = llp.parse_with_report(raw_text)
     except Exception:
         return None
 
